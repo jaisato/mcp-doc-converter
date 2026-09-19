@@ -1,0 +1,27 @@
+services:
+  mcp-server:
+    build: .
+    container_name: mcp-doc-converter-server
+    command: uvicorn mcp_server.main:app --host 0.0.0.0 --port 8001 --reload
+    ports:
+      - "8001:8001"
+    volumes:
+      - .:/app
+      - ./outputs:/app/outputs
+    environment:
+      - OUTPUT_DIR=/app/outputs
+
+  api:
+    build: .
+    container_name: mcp-doc-converter-api
+    command: uvicorn api_client.main:app --host 0.0.0.0 --port 8000 --reload
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/app
+      - ./outputs:/app/outputs
+    environment:
+      - MCP_SERVER_URL=http://mcp-server:8001
+      - OUTPUT_DIR=/app/outputs
+    depends_on:
+      - mcp-server

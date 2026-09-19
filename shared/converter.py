@@ -1,0 +1,88 @@
+from __future__ import annotations
+
+import html
+import re
+import uuid
+from pathlib import Path
+from typing import Literal
+
+import markdown as md
+from fpdf import FPDF
+
+OutputFormat = Literal["html", "markdown", "pdf"]
+
+
+def safe_basename(value: str | None) -> str:
+    if not value:
+        return f"document-{uuid.uuid4().hex[:10]}"
+    value = re.sub(r"[^a-zA-Z0-9_.-]+", "-", value.strip()).strip("-._")
+    return value[:80] or f"document-{uuid.uuid4().hex[:10]}"
+
+
+def text_to_markdown(text: str) -> str:
+    stripped = text.strip()
+    if stripped.startswith("#") or "\n- " in stripped or "```" in stripped:
+        return stripped + "\n"
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", stripped) if p.strip()]
+    return "\n\n".join(paragraphs) + "\n"
+
+
+def markdown_to_html(markdown_text: str) -> str:
+    body = md.markdown(markdown_text, extensions=["extra", "sane_lists"])
+    return """<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>Converted document</title>
+  <style>
+    body { font-family: system-ui, -apple-system, Segoe UI, sans-serif; max-width: 860px; margin: 40px auto; line-height: 1.6; padding: 0 24px; }
+    pre, code { background: #f4f4f5; padding: 2px 4px; border-radius: 4px; }
+    pre { padding: 16px; overflow: auto; }
+  </style>
+</head>
+<body>
+%s
+</body>
+</html>
+""" % body
+
+
+def text_to_pdf(text: str, output_path: Path) -> None:
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+    pdf.set_font("Helvetica", size=12)
+    # fpdf core fonts do not support every unicode char. Normalize unsupported glyphs safely.
+    normalized = text.encode("latin-1", errors="replace").decode("latin-1")
+    for line in normalized.splitlines() or [""]:
+        pdf.multi_cell(0, 8, line, new_x="LMARGIN", new_y="NEXT")
+    pdf.output(str(output_path))
+
+
+def convert_document(text: str, target_format: OutputFormat, output_dir: Path, filename: str | None = None) -> dict:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    base = safe_basename(filename)
+
+    markdown_text = text_to_markdown(text)
+    if target_format == "markdown":
+        path = output_dir / f"{base}.md"
+        path.write_text(markdown_text, encoding="utf-8")
+        preview = markdown_text[:800]
+    elif target_format == "html":
+        html_text = markdown_to_html(markdown_text)
+        path = output_dir / f"{base}.html"
+        path.write_text(html_text, encoding="utf-8")
+        preview = html_text[:800]
+    elif target_format == "pdf":
+        path = output_dir / f"{base}.pdf"
+        text_to_pdf(text, path)
+        preview = None
+    else:
+        raise ValueError(f"Unsupported target format: {target_format}")
+
+    return {
+        "filename": path.name,
+        "path": str(path),
+        "format": target_format,
+        "preview": preview,
+    }
