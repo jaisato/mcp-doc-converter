@@ -145,7 +145,8 @@ Respuesta esperada:
 Descargar el PDF (usa el `download_url` de la respuesta: el nombre pedido es un prefijo al que se añade un identificador único para no sobrescribir otras conversiones):
 
 ```bash
-curl -L http://localhost:8000/api/v1/download/demo-mcp-<id>.pdf -o demo-mcp.pdf
+DOWNLOAD_URL='/api/v1/download/demo-mcp-3f9c2a7b1d4e.pdf'  # pega aquí el download_url de tu respuesta
+curl -L "http://localhost:8000${DOWNLOAD_URL}" -o demo-mcp.pdf
 ```
 
 ### Convertir texto a HTML
@@ -164,7 +165,8 @@ curl -s -X POST http://localhost:8000/api/v1/convert \
 Descarga:
 
 ```bash
-curl -L http://localhost:8000/api/v1/download/demo-html-<id>.html -o demo-html.html
+DOWNLOAD_URL='/api/v1/download/demo-html-<id>.html'  # sustituye por el download_url de tu respuesta
+curl -L "http://localhost:8000${DOWNLOAD_URL}" -o demo-html.html
 ```
 
 ### Convertir texto a Markdown
@@ -201,7 +203,8 @@ curl -s -X POST http://localhost:8000/api/v1/convert-file \
 Descarga:
 
 ```bash
-curl -L http://localhost:8000/api/v1/download/ejemplo-convertido-<id>.pdf -o ejemplo-convertido.pdf
+DOWNLOAD_URL='/api/v1/download/ejemplo-convertido-<id>.pdf'  # sustituye por el download_url de tu respuesta
+curl -L "http://localhost:8000${DOWNLOAD_URL}" -o ejemplo-convertido.pdf
 ```
 
 ---
