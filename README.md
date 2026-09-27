@@ -131,21 +131,21 @@ Respuesta esperada:
 {
   "status": "ok",
   "format": "pdf",
-  "filename": "demo-mcp.pdf",
-  "download_url": "/api/v1/download/demo-mcp.pdf",
+  "filename": "demo-mcp-3f9c2a7b1d4e.pdf",
+  "download_url": "/api/v1/download/demo-mcp-3f9c2a7b1d4e.pdf",
   "preview": null,
   "agent_trace": [
     {"step": "tools/list", "available_tools": ["convert_document"]},
     {"step": "plan", "tool": "convert_document", "arguments": {"format": "pdf", "filename": "demo-mcp"}},
-    {"step": "tools/call", "tool": "convert_document", "result_filename": "demo-mcp.pdf"}
+    {"step": "tools/call", "tool": "convert_document", "result_filename": "demo-mcp-3f9c2a7b1d4e.pdf"}
   ]
 }
 ```
 
-Descargar el PDF:
+Descargar el PDF (usa el `download_url` de la respuesta: el nombre pedido es un prefijo al que se añade un identificador único para no sobrescribir otras conversiones):
 
 ```bash
-curl -L http://localhost:8000/api/v1/download/demo-mcp.pdf -o demo-mcp.pdf
+curl -L http://localhost:8000/api/v1/download/demo-mcp-<id>.pdf -o demo-mcp.pdf
 ```
 
 ### Convertir texto a HTML
@@ -164,7 +164,7 @@ curl -s -X POST http://localhost:8000/api/v1/convert \
 Descarga:
 
 ```bash
-curl -L http://localhost:8000/api/v1/download/demo-html.html -o demo-html.html
+curl -L http://localhost:8000/api/v1/download/demo-html-<id>.html -o demo-html.html
 ```
 
 ### Convertir texto a Markdown
@@ -201,7 +201,7 @@ curl -s -X POST http://localhost:8000/api/v1/convert-file \
 Descarga:
 
 ```bash
-curl -L http://localhost:8000/api/v1/download/ejemplo-convertido.pdf -o ejemplo-convertido.pdf
+curl -L http://localhost:8000/api/v1/download/ejemplo-convertido-<id>.pdf -o ejemplo-convertido.pdf
 ```
 
 ---
