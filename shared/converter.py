@@ -19,6 +19,19 @@ def safe_basename(value: str | None) -> str:
     return value[:80] or f"document-{uuid.uuid4().hex[:10]}"
 
 
+def output_basename(value: str | None) -> str:
+    """Nombre de salida unico: el nombre pedido es solo un prefijo legible.
+
+    Usar el nombre tal cual hacia que dos conversiones con el mismo nombre
+    (dos subidas de "README.md" via /convert-file, que usa el nombre del
+    fichero por defecto) se sobrescribieran, y quien descargaba la primera
+    recibia el documento de otro usuario.
+    """
+    if not value:
+        return safe_basename(None)
+    return f"{safe_basename(value)[:67]}-{uuid.uuid4().hex[:12]}"
+
+
 def text_to_markdown(text: str) -> str:
     stripped = text.strip()
     if stripped.startswith("#") or "\n- " in stripped or "```" in stripped:
@@ -61,7 +74,7 @@ def text_to_pdf(text: str, output_path: Path) -> None:
 
 def convert_document(text: str, target_format: OutputFormat, output_dir: Path, filename: str | None = None) -> dict:
     output_dir.mkdir(parents=True, exist_ok=True)
-    base = safe_basename(filename)
+    base = output_basename(filename)
 
     markdown_text = text_to_markdown(text)
     if target_format == "markdown":

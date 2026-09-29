@@ -9,23 +9,22 @@ def test_safe_basename_removes_unsafe_chars():
 
 def test_convert_markdown(tmp_path: Path):
     result = convert_document("Hello\n\nWorld", "markdown", tmp_path, "demo")
-    assert result["filename"] == "demo.md"
-    assert (tmp_path / "demo.md").exists()
-    assert "Hello" in (tmp_path / "demo.md").read_text(encoding="utf-8")
+    assert result["filename"].startswith("demo-") and result["filename"].endswith(".md")
+    assert Path(result["path"]).exists()
+    assert "Hello" in Path(result["path"]).read_text(encoding="utf-8")
 
 
 def test_convert_html(tmp_path: Path):
     result = convert_document("# Title", "html", tmp_path, "demo")
-    assert result["filename"] == "demo.html"
-    html = (tmp_path / "demo.html").read_text(encoding="utf-8")
+    assert result["filename"].startswith("demo-") and result["filename"].endswith(".html")
+    html = Path(result["path"]).read_text(encoding="utf-8")
     assert "<h1>Title</h1>" in html
 
 
 def test_convert_pdf(tmp_path: Path):
     result = convert_document("Hello PDF", "pdf", tmp_path, "demo")
-    assert result["filename"] == "demo.pdf"
-    assert (tmp_path / "demo.pdf").exists()
-    assert (tmp_path / "demo.pdf").stat().st_size > 0
+    assert result["filename"].startswith("demo-") and result["filename"].endswith(".pdf")
+    assert Path(result["path"]).stat().st_size > 0
 
 
 def test_convert_pdf_with_multiple_lines(tmp_path: Path):
@@ -36,3 +35,11 @@ def test_convert_pdf_with_multiple_lines(tmp_path: Path):
 def test_convert_pdf_with_page_breaks(tmp_path: Path):
     result = convert_document("\n".join(f"Linea {i}" for i in range(100)), "pdf", tmp_path)
     assert Path(result["path"]).stat().st_size > 0
+
+
+def test_same_filename_does_not_overwrite(tmp_path: Path):
+    first = convert_document("primero", "markdown", tmp_path, "README")
+    second = convert_document("segundo", "markdown", tmp_path, "README")
+    assert first["filename"] != second["filename"]
+    assert "primero" in Path(first["path"]).read_text(encoding="utf-8")
+    assert "segundo" in Path(second["path"]).read_text(encoding="utf-8")
