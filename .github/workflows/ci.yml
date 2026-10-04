@@ -19,15 +19,16 @@ jobs:
       # pyproject.toml declara las dependencias pero no build-system ni paquete
       # (layout plano con varios paquetes de primer nivel), así que `pip install -e .`
       # fallaría en la autodetección: se instalan las dependencias declaradas.
-      # pytest ya forma parte de ellas.
+      # pytest ya forma parte de ellas. ruff va fijado porque el lint es
+      # bloqueante: una versión nueva con reglas nuevas no debe romper el CI por
+      # sorpresa.
       install-command: |
         python -c 'import tomllib; print("\n".join(tomllib.load(open("pyproject.toml", "rb"))["project"]["dependencies"]))' > requirements.ci.txt
-        pip install -r requirements.ci.txt
-      # ruff sigue siendo informativo, como el `continue-on-error: true` anterior: el
-      # reutilizable no permite omitir el job de lint, así que se le pasa --exit-zero
-      # (imprime los avisos sin fallar). Cuando la baseline esté limpia, basta con
-      # dejar `ruff-paths: .` para que el lint pase a ser bloqueante.
-      ruff-paths: "--exit-zero ."
+        pip install -r requirements.ci.txt ruff==0.16.10
+      # Lint bloqueante con las reglas por defecto de ruff. Las excepciones son
+      # puntuales: los marcadores de FastAPI en [tool.ruff] de pyproject.toml y
+      # un `# noqa` con su motivo en shared/converter.py.
+      ruff-paths: .
       # ruff format --check no formaba parte del CI anterior.
       ruff-format: false
       extra-test-args: -q
