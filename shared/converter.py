@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import html
 import re
 import uuid
 from pathlib import Path
@@ -57,7 +56,7 @@ def markdown_to_html(markdown_text: str) -> str:
 %s
 </body>
 </html>
-""" % body
+""" % body  # noqa: UP031  # el CSS lleva llaves literales: con %s no hay que duplicarlas
 
 
 def text_to_pdf(text: str, output_path: Path) -> None:

@@ -17,3 +17,19 @@ dependencies = [
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+
+[tool.ruff.lint.flake8-bugbear]
+# `File(...)`, `Form(...)`, `Depends(...)`... como valor por defecto es como FastAPI
+# declara los parámetros de un endpoint: los lee al registrar la ruta y no se
+# comparten entre peticiones. B008 sigue activa para cualquier otra llamada.
+extend-immutable-calls = [
+  "fastapi.Body",
+  "fastapi.Cookie",
+  "fastapi.Depends",
+  "fastapi.File",
+  "fastapi.Form",
+  "fastapi.Header",
+  "fastapi.Path",
+  "fastapi.Query",
+  "fastapi.Security",
+]
