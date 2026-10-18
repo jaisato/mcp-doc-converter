@@ -4,14 +4,14 @@ version = "0.1.0"
 description = "MVP: MCP document converter server + agent + REST API"
 requires-python = ">=3.11"
 dependencies = [
-  "fastapi==0.141.1",
-  "uvicorn[standard]==0.34.0",
+  "fastapi==0.143.5",
+  "uvicorn[standard]==0.54.0",
   "httpx==0.28.1",
-  "pydantic==2.10.4",
-  "markdown==3.8.1",
-  "fpdf2==2.8.2",
-  "python-multipart==0.0.31",
-  "pytest==9.0.3"
+  "pydantic==2.14.1",
+  "markdown==3.11.1",
+  "fpdf2==2.8.9",
+  "python-multipart==0.0.32",
+  "pytest==9.1.1"
 ]
 
 [tool.pytest.ini_options]
