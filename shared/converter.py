@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Literal
 
 import markdown as md
-from fpdf import FPDF
 
 OutputFormat = Literal["html", "markdown", "pdf"]
 
@@ -39,8 +38,32 @@ def text_to_markdown(text: str) -> str:
     return "\n\n".join(paragraphs) + "\n"
 
 
+_DANGEROUS_TAG_RE = re.compile(
+    r"<\s*(script|iframe|object|embed|style|link|meta)\b[^>]*>.*?<\s*/\s*\1\s*>|"
+    r"<\s*(script|iframe|object|embed|style|link|meta)\b[^>]*/?\s*>",
+    flags=re.IGNORECASE | re.DOTALL,
+)
+_EVENT_HANDLER_RE = re.compile(
+    r"""\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)""",
+    flags=re.IGNORECASE,
+)
+_DANGEROUS_URI_RE = re.compile(
+    r"""((?:href|src)\s*=\s*["']?)\s*(?:javascript|vbscript|data\s*:\s*text/html)\s*:""",
+    flags=re.IGNORECASE,
+)
+
+
+def sanitize_html_fragment(raw_html: str) -> str:
+    cleaned = _DANGEROUS_TAG_RE.sub("", raw_html)
+    cleaned = _EVENT_HANDLER_RE.sub("", cleaned)
+    cleaned = _DANGEROUS_URI_RE.sub(r"\1#", cleaned)
+    return cleaned
+
+
 def markdown_to_html(markdown_text: str) -> str:
-    body = md.markdown(markdown_text, extensions=["extra", "sane_lists"])
+    body = sanitize_html_fragment(
+        md.markdown(markdown_text, extensions=["extra", "sane_lists"])
+    )
     return """<!doctype html>
 <html lang="es">
 <head>
@@ -60,15 +83,30 @@ def markdown_to_html(markdown_text: str) -> str:
 
 
 def text_to_pdf(text: str, output_path: Path) -> None:
-    pdf = FPDF()
-    pdf.set_auto_page_break(auto=True, margin=15)
-    pdf.add_page()
-    pdf.set_font("Helvetica", size=12)
-    # fpdf core fonts do not support every unicode char. Normalize unsupported glyphs safely.
     normalized = text.encode("latin-1", errors="replace").decode("latin-1")
-    for line in normalized.splitlines() or [""]:
-        pdf.multi_cell(0, 8, line, new_x="LMARGIN", new_y="NEXT")
-    pdf.output(str(output_path))
+    try:
+        from fpdf import FPDF
+
+        pdf = FPDF()
+        pdf.set_auto_page_break(auto=True, margin=15)
+        pdf.add_page()
+        pdf.set_font("Helvetica", size=12)
+        for line in normalized.splitlines() or [""]:
+            pdf.multi_cell(0, 8, line, new_x="LMARGIN", new_y="NEXT")
+        pdf.output(str(output_path))
+    except ImportError:
+        from reportlab.lib.pagesizes import A4
+        from reportlab.pdfgen import canvas
+
+        c = canvas.Canvas(str(output_path), pagesize=A4)
+        y = 800
+        for line in normalized.splitlines() or [""]:
+            if y < 40:
+                c.showPage()
+                y = 800
+            c.drawString(40, y, line[:110])
+            y -= 14
+        c.save()
 
 
 def convert_document(text: str, target_format: OutputFormat, output_dir: Path, filename: str | None = None) -> dict:

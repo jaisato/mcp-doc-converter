@@ -10,6 +10,7 @@ from agent.document_agent import DocumentConversionAgent
 from shared.schemas import ConvertRequest, ConvertResponse, OutputFormat
 
 OUTPUT_DIR = Path(os.getenv("OUTPUT_DIR", "/app/outputs"))
+MAX_UPLOAD_MB = max(1, int(os.getenv("MAX_UPLOAD_MB", "5")))
 
 app = FastAPI(
     title="Document Converter Agent API",
@@ -52,7 +53,12 @@ async def convert_file(
     format: OutputFormat = Form(...),
     filename: str | None = Form(None),
 ) -> ConvertResponse:
-    raw = await file.read()
+    max_bytes = MAX_UPLOAD_MB * 1024 * 1024
+    raw = await file.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise HTTPException(
+            status_code=413, detail=f"File exceeds {MAX_UPLOAD_MB} MB limit"
+        )
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
