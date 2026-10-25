@@ -61,3 +61,21 @@ def test_convert_html_strips_xss_payloads(tmp_path: Path):
     assert "javascript:" not in html.lower()
     assert "onload=alert(1)" in html
     assert "<h1>Informe</h1>" in html
+
+
+def test_fastmcp_server_converts_document(tmp_path: Path, monkeypatch):
+    import asyncio
+
+    import mcp_server.main as srv
+
+    monkeypatch.setattr(srv, "OUTPUT_DIR", tmp_path)
+    tools = asyncio.run(srv.mcp.list_tools())
+    assert any(t.name == "convert_document" for t in tools)
+    content, _ = asyncio.run(
+        srv.mcp.call_tool(
+            "convert_document",
+            {"text": "# Hola MCP\n\nContenido seguro", "format": "html", "filename": "mcp-test"},
+        )
+    )
+    assert content
+    assert "mcp-test-" in content[0].text

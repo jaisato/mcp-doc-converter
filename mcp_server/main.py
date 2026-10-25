@@ -5,11 +5,31 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
+from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, Field
 
-from shared.converter import convert_document
+from shared.converter import OutputFormat, convert_document
 
 OUTPUT_DIR = Path(os.getenv("OUTPUT_DIR", "/app/outputs"))
+
+mcp = FastMCP("mcp-doc-converter")
+
+
+@mcp.tool(
+    name="convert_document",
+    description="Convert plain text or markdown-like text to markdown, HTML, or PDF.",
+)
+def convert_document_mcp(
+    text: str,
+    format: OutputFormat = "markdown",
+    filename: str | None = None,
+) -> dict[str, Any]:
+    return convert_document(
+        text=text,
+        target_format=format,
+        output_dir=OUTPUT_DIR,
+        filename=filename,
+    )
 
 app = FastAPI(
     title="MCP Document Converter Server",
@@ -107,3 +127,7 @@ def mcp_jsonrpc(request: JsonRpcRequest) -> dict[str, Any]:
         return {"jsonrpc": "2.0", "id": request.id, "result": result}
     except HTTPException as exc:
         return {"jsonrpc": "2.0", "id": request.id, "error": {"code": exc.status_code, "message": str(exc.detail)}}
+
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")
