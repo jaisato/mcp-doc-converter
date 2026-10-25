@@ -11,6 +11,7 @@ dependencies = [
   "markdown==3.11.1",
   "fpdf2==2.8.9",
   "python-multipart==0.0.32",
+  "mcp==1.30.0",
   "pytest==9.1.1"
 ]
 
