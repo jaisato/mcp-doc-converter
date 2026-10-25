@@ -49,12 +49,15 @@ def test_convert_html_strips_xss_payloads(tmp_path: Path):
     payload = (
         "# Informe\n\n"
         "<script>alert('xss')</script>\n"
+        "<scr<script></script>ipt>alert('nested')</script>\n"
         '<img src="x" onerror="alert(1)" />\n'
-        "[click](javascript:alert(2))\n"
+        "[click](javascript:alert(2))\n\n"
+        "Texto literal con `onload=alert(1)` que debe conservarse.\n"
     )
     result = convert_document(payload, "html", tmp_path, "xss")
     html = Path(result["path"]).read_text(encoding="utf-8")
     assert "<script" not in html.lower()
     assert "onerror=" not in html.lower()
     assert "javascript:" not in html.lower()
+    assert "onload=alert(1)" in html
     assert "<h1>Informe</h1>" in html
