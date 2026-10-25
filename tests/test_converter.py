@@ -79,3 +79,60 @@ def test_fastmcp_server_converts_document(tmp_path: Path, monkeypatch):
     )
     assert content
     assert "mcp-test-" in content[0].text
+
+
+def test_sanitizer_blocks_data_html_and_svg_vectors():
+    from shared.converter import sanitize_html_fragment
+
+    payloads = [
+        '<a href="data:text/html,<script>alert(1)</script>">x</a>',
+        '<a href="data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==">x</a>',
+        '<a href="&#106;avascript:alert(1)">x</a>',
+        '<svg><a><animate attributeName="href" values="javascript:alert(1)" /><text>x</text></a></svg>',
+        '<math><mi xlink:href="javascript:alert(1)">x</mi></math>',
+    ]
+    for payload in payloads:
+        out = sanitize_html_fragment(payload).lower()
+        assert "data:text/html" not in out
+        assert "javascript:" not in out
+        assert "<svg" not in out and "<math" not in out
+
+
+def test_sanitizer_keeps_raster_data_images():
+    from shared.converter import sanitize_html_fragment
+
+    out = sanitize_html_fragment('<img src="data:image/png;base64,iVBORw0KGgo=" alt="x">')
+    assert 'src="data:image/png;base64,iVBORw0KGgo="' in out
+
+
+def test_oversized_text_is_rejected(tmp_path: Path, monkeypatch):
+    import pytest
+
+    import shared.converter as conv
+
+    monkeypatch.setattr(conv, "MAX_TEXT_CHARS", 10)
+    with pytest.raises(ValueError):
+        conv.convert_document("x" * 11, "markdown", tmp_path, "big")
+    assert not list(tmp_path.iterdir())
+
+
+def test_rest_call_hides_internal_errors(tmp_path: Path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import mcp_server.main as srv
+
+    def boom(**_kwargs):
+        raise PermissionError("[Errno 13] Permission denied: '/app/outputs/secret'")
+
+    monkeypatch.setattr(srv, "convert_document", boom)
+    client = TestClient(srv.app)
+    r = client.post("/mcp/tools/call", json={"name": "convert_document", "arguments": {"text": "a", "format": "html"}})
+    assert r.status_code == 500
+    assert "/app/outputs" not in r.text
+
+    def bad_input(**_kwargs):
+        raise ValueError("Text exceeds the 10-character limit")
+
+    monkeypatch.setattr(srv, "convert_document", bad_input)
+    r = client.post("/mcp/tools/call", json={"name": "convert_document", "arguments": {"text": "a", "format": "html"}})
+    assert r.status_code == 422 and "limit" in r.text

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ from pydantic import BaseModel, Field
 from shared.converter import OutputFormat, convert_document
 
 OUTPUT_DIR = Path(os.getenv("OUTPUT_DIR", "/app/outputs"))
+logger = logging.getLogger(__name__)
 
 mcp = FastMCP("mcp-doc-converter")
 
@@ -88,8 +90,14 @@ def call_tool_rest(payload: dict[str, Any]) -> dict[str, Any]:
         )
     except KeyError as exc:
         raise HTTPException(status_code=422, detail=f"Missing argument: {exc.args[0]}") from exc
+    except ValueError as exc:
+        # Entrada invalida (formato no soportado, texto demasiado largo...).
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        # Un fallo interno (E/S, permisos) lleva rutas del servidor en su texto:
+        # se registra y al cliente solo le llega un mensaje generico.
+        logger.exception("convert_document failed")
+        raise HTTPException(status_code=500, detail="Internal error while converting the document") from exc
 
     return {
         "content": [
