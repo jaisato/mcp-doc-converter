@@ -3,8 +3,10 @@ services:
     build: .
     container_name: mcp-doc-converter-server
     command: uvicorn mcp_server.main:app --host 0.0.0.0 --port 8001 --reload
+    # Solo loopback: este endpoint no tiene autenticacion y escribe ficheros en
+    # ./outputs. La API llega a el por la red de Compose (http://mcp-server:8001).
     ports:
-      - "8001:8001"
+      - "127.0.0.1:8001:8001"
     volumes:
       - .:/app
       - ./outputs:/app/outputs
@@ -15,8 +17,9 @@ services:
     build: .
     container_name: mcp-doc-converter-api
     command: uvicorn api_client.main:app --host 0.0.0.0 --port 8000 --reload
+    # Entorno de desarrollo (--reload, codigo montado): no se publica en la LAN.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     volumes:
       - .:/app
       - ./outputs:/app/outputs
