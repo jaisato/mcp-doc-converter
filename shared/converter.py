@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import os
 import re
 import uuid
 from html.parser import HTMLParser
@@ -10,6 +11,11 @@ from typing import Literal
 import markdown as md
 
 OutputFormat = Literal["html", "markdown", "pdf"]
+
+# Tope de tamano del texto, comun a la API REST, al endpoint JSON-RPC y a la tool
+# FastMCP. /convert-file ya limitaba la subida (MAX_UPLOAD_MB), pero /api/v1/convert
+# y las llamadas directas al servidor MCP aceptaban cualquier tamano.
+MAX_TEXT_CHARS = max(1, int(os.getenv("MAX_TEXT_CHARS", str(5 * 1024 * 1024))))
 
 
 def safe_basename(value: str | None) -> str:
@@ -40,7 +46,10 @@ def text_to_markdown(text: str) -> str:
     return "\n\n".join(paragraphs) + "\n"
 
 
-_DROP_CONTENT_TAGS = {"script", "iframe", "object", "embed", "style"}
+# svg/math se eliminan enteros: admiten vectores que no pasan por atributos de URL
+# conocidos (p. ej. <animate attributeName="href" values="javascript:...">) y el
+# Markdown nunca los genera.
+_DROP_CONTENT_TAGS = {"script", "iframe", "object", "embed", "style", "svg", "math"}
 _DROP_TAGS = _DROP_CONTENT_TAGS | {"link", "meta", "base", "form"}
 _VOID_TAGS = {
     "area",
@@ -59,8 +68,11 @@ _VOID_TAGS = {
     "wbr",
 }
 _URL_ATTRS = {"href", "src", "action", "formaction", "xlink:href"}
+# Se aplica al valor sin espacios ni caracteres de control. Antes el patron exigia
+# "data:text/html:" (dos puntos al final) y dejaba pasar "data:text/html,<script>".
+# Solo se admiten data: de imagen raster; el resto de data: se neutraliza.
 _DANGEROUS_SCHEME_RE = re.compile(
-    r"^\s*(?:javascript|vbscript|data\s*:\s*text/html)\s*:",
+    r"^(?:javascript:|vbscript:|data:(?!image/(?:png|gif|jpe?g|webp)[;,]))",
     flags=re.IGNORECASE,
 )
 
@@ -182,6 +194,8 @@ def text_to_pdf(text: str, output_path: Path) -> None:
 
 
 def convert_document(text: str, target_format: OutputFormat, output_dir: Path, filename: str | None = None) -> dict:
+    if len(text) > MAX_TEXT_CHARS:
+        raise ValueError(f"Text exceeds the {MAX_TEXT_CHARS}-character limit")
     output_dir.mkdir(parents=True, exist_ok=True)
     base = output_basename(filename)
 
