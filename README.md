@@ -200,6 +200,11 @@ curl -s -X POST http://localhost:8000/api/v1/convert-file \
   -F "filename=ejemplo-convertido" | jq .
 ```
 
+Límites: la subida no puede superar `MAX_UPLOAD_MB` (5 MB por defecto); una petición
+mayor recibe `413` antes de que la API lea el cuerpo. Un fichero vacío recibe `422`, y
+el texto (también en `/api/v1/convert`) no puede pasar de `MAX_TEXT_CHARS` caracteres
+(5 MiB por defecto): la API lo valida con `422` sin llegar a llamar al servidor MCP.
+
 Descarga:
 
 ```bash

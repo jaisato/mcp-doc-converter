@@ -37,6 +37,17 @@ def test_convert_pdf_with_page_breaks(tmp_path: Path):
     assert Path(result["path"]).stat().st_size > 0
 
 
+def test_convert_pdf_keeps_fpdf_layout(tmp_path: Path):
+    # La ruta de PDF es solo fpdf2 (la dependencia declarada): PR #7 habia dejado un
+    # fallback a reportlab, que no esta en pyproject y cambiaba la maquetacion.
+    import shared.converter as conv
+
+    assert conv.FPDF.__module__.startswith("fpdf")
+    result = convert_document("Hola PDF", "pdf", tmp_path, "layout")
+    pdf = Path(result["path"]).read_bytes()
+    assert pdf.startswith(b"%PDF-") and b"Helvetica" in pdf
+
+
 def test_same_filename_does_not_overwrite(tmp_path: Path):
     first = convert_document("primero", "markdown", tmp_path, "README")
     second = convert_document("segundo", "markdown", tmp_path, "README")

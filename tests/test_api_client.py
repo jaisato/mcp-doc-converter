@@ -1,0 +1,199 @@
+"""Tests de la API REST (api_client.main).
+
+El agente habla con el servidor MCP por HTTP: aqui se le inyecta un transporte
+ASGI hacia mcp_server.app para recorrer el camino real API -> agente -> MCP sin
+levantar servidores ni abrir puertos.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import Field
+from starlette import formparsers
+
+import agent.document_agent as agent_mod
+import api_client.main as api
+import mcp_server.main as srv
+import shared.converter as conv
+
+BOUNDARY = "limite-de-subida"
+MULTIPART_CONTENT_TYPE = f"multipart/form-data; boundary={BOUNDARY}"
+
+
+@pytest.fixture
+def client(tmp_path: Path, monkeypatch) -> TestClient:
+    monkeypatch.setattr(srv, "OUTPUT_DIR", tmp_path)
+    transport = httpx.ASGITransport(app=srv.app)
+
+    def in_process_client(*args, **kwargs):
+        kwargs.setdefault("transport", transport)
+        return httpx.AsyncClient(*args, **kwargs)
+
+    monkeypatch.setattr(agent_mod, "httpx", SimpleNamespace(AsyncClient=in_process_client))
+    return TestClient(api.app, raise_server_exceptions=False)
+
+
+@pytest.fixture
+def forbid_conversion(monkeypatch) -> None:
+    """Falla si la peticion llega al agente/conversor: debe rechazarse antes."""
+
+    async def never(self, **kwargs):
+        raise AssertionError("the request reached the conversion agent")
+
+    monkeypatch.setattr(agent_mod.DocumentConversionAgent, "convert", never)
+
+
+@pytest.fixture
+def forbid_multipart_parsing(monkeypatch) -> None:
+    """Falla si Starlette llega a parsear el multipart (y a crear su temporal)."""
+
+    async def never_parse(self):
+        raise AssertionError("the multipart body was parsed")
+
+    def never_spool(*args, **kwargs):
+        raise AssertionError("a temporary file was created for the upload")
+
+    monkeypatch.setattr(formparsers.MultiPartParser, "parse", never_parse)
+    monkeypatch.setattr(formparsers, "SpooledTemporaryFile", never_spool)
+
+
+def multipart_body(file_bytes: bytes, fmt: str = "markdown", name: str = "big.txt") -> bytes:
+    head = (
+        f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="format"\r\n\r\n{fmt}\r\n'
+        f'--{BOUNDARY}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
+        "Content-Type: text/plain\r\n\r\n"
+    )
+    return head.encode() + file_bytes + f"\r\n--{BOUNDARY}--\r\n".encode()
+
+
+def test_upload_within_limit_is_converted(client: TestClient, tmp_path: Path):
+    r = client.post(
+        api.UPLOAD_PATH,
+        files={"file": ("notas.md", b"# Hola\n\nTexto", "text/markdown")},
+        data={"format": "markdown"},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["filename"].startswith("notas-") and body["filename"].endswith(".md")
+    assert (tmp_path / body["filename"]).exists()
+
+
+def test_oversized_upload_is_rejected_before_reading_the_body(
+    client: TestClient, forbid_conversion, forbid_multipart_parsing
+):
+    big = b"a" * (api.MAX_UPLOAD_BYTES * 2)
+    r = client.post(api.UPLOAD_PATH, files={"file": ("big.txt", big, "text/plain")}, data={"format": "markdown"})
+    assert r.status_code == 413
+    assert r.json() == {"detail": api.UPLOAD_LIMIT_DETAIL}
+
+
+def test_oversized_chunked_upload_is_cut_while_streaming(forbid_conversion):
+    # Sin Content-Length el middleware no puede decidir por la cabecera: se
+    # ejecuta la app ASGI a mano para comprobar que corta el cuerpo a medias.
+    body = multipart_body(b"a" * (api.MAX_UPLOAD_BYTES * 2))
+    chunk_size = 256 * 1024
+    chunks = [body[i : i + chunk_size] for i in range(0, len(body), chunk_size)]
+    delivered = 0
+    sent: list[dict] = []
+
+    async def receive() -> dict:
+        nonlocal delivered
+        if chunks:
+            chunk = chunks.pop(0)
+            delivered += len(chunk)
+            return {"type": "http.request", "body": chunk, "more_body": bool(chunks)}
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": api.UPLOAD_PATH,
+        "raw_path": api.UPLOAD_PATH.encode(),
+        "root_path": "",
+        "query_string": b"",
+        "headers": [
+            (b"host", b"testserver"),
+            (b"transfer-encoding", b"chunked"),
+            (b"content-type", MULTIPART_CONTENT_TYPE.encode()),
+        ],
+        "client": ("testclient", 50000),
+        "server": ("testserver", 80),
+    }
+    asyncio.run(api.app(scope, receive, send))
+
+    start = next(m for m in sent if m["type"] == "http.response.start")
+    assert start["status"] == 413
+    payload = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    assert json.loads(payload) == {"detail": api.UPLOAD_LIMIT_DETAIL}
+    # Se corto en cuanto se paso del tope: ni se consumio el cuerpo entero ni el
+    # parser recibio mas que el limite (mas el margen y el chunk que lo cruza).
+    assert delivered < len(body)
+    assert delivered <= api.MAX_UPLOAD_BYTES + api.MULTIPART_OVERHEAD_BYTES + chunk_size
+
+
+def test_upload_limit_middleware_ignores_other_routes(client: TestClient, forbid_conversion):
+    big = "a" * (api.MAX_UPLOAD_BYTES + api.MULTIPART_OVERHEAD_BYTES + 1)
+    r = client.post("/api/v1/convert", json={"message": "x", "text": big, "format": "markdown"})
+    # El JSON grande lo rechaza la validacion del modelo (422), no el middleware (413).
+    assert r.status_code == 422
+
+
+def test_empty_upload_returns_422(client: TestClient, forbid_conversion):
+    r = client.post(api.UPLOAD_PATH, files={"file": ("vacio.txt", b"", "text/plain")}, data={"format": "markdown"})
+    assert r.status_code == 422
+    assert r.json() == {"detail": "Uploaded file is empty"}
+
+
+def test_upload_over_text_limit_returns_422(client: TestClient, forbid_conversion, monkeypatch):
+    # Como si MAX_TEXT_CHARS estuviera por debajo del tope de subida: el modelo
+    # rechaza el texto dentro del endpoint y antes eso salia como 500.
+    class SmallRequest(api.ConvertRequest):
+        text: str = Field(min_length=1, max_length=10)
+
+    monkeypatch.setattr(api, "ConvertRequest", SmallRequest)
+    r = client.post(api.UPLOAD_PATH, files={"file": ("n.txt", b"a" * 11, "text/plain")}, data={"format": "markdown"})
+    assert r.status_code == 422
+    assert r.json()["detail"].startswith("Invalid upload: ")
+    assert "at most 10 characters" in r.json()["detail"]
+
+
+def test_json_text_over_limit_is_rejected_by_the_api(client: TestClient, forbid_conversion):
+    text = "a" * (conv.MAX_TEXT_CHARS + 1)
+    r = client.post("/api/v1/convert", json={"message": "x", "text": text, "format": "markdown"})
+    assert r.status_code == 422
+    errors = r.json()["detail"]
+    assert errors[0]["type"] == "string_too_long" and errors[0]["loc"] == ["body", "text"]
+
+
+def test_mcp_validation_error_is_relayed_as_422(client: TestClient, monkeypatch):
+    # El tope del MCP (otro proceso en produccion) puede ser mas bajo que el de la
+    # API: su 422 debe llegar como 422, no como 502 "Agent/MCP conversion failed".
+    monkeypatch.setattr(conv, "MAX_TEXT_CHARS", 10)
+    r = client.post("/api/v1/convert", json={"message": "x", "text": "a" * 11, "format": "markdown"})
+    assert r.status_code == 422
+    assert r.json() == {"detail": "Text exceeds the 10-character limit"}
+
+
+def test_mcp_server_errors_stay_502(client: TestClient, monkeypatch):
+    async def failing_convert(self, **kwargs):
+        request = httpx.Request("POST", "http://mcp-server:8001/mcp/tools/call")
+        response = httpx.Response(500, json={"detail": "Internal error while converting the document"}, request=request)
+        raise httpx.HTTPStatusError("server error", request=request, response=response)
+
+    monkeypatch.setattr(agent_mod.DocumentConversionAgent, "convert", failing_convert)
+    r = client.post("/api/v1/convert", json={"message": "x", "text": "ok", "format": "markdown"})
+    assert r.status_code == 502
+    assert r.json()["detail"].startswith("Agent/MCP conversion failed")
