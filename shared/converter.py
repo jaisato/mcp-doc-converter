@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 import markdown as md
+from fpdf import FPDF
 
 OutputFormat = Literal["html", "markdown", "pdf"]
 
@@ -167,30 +168,16 @@ def markdown_to_html(markdown_text: str) -> str:
 
 
 def text_to_pdf(text: str, output_path: Path) -> None:
+    # Las fuentes base de fpdf no cubren todo unicode: se sustituyen los glifos
+    # no representables en lugar de fallar.
     normalized = text.encode("latin-1", errors="replace").decode("latin-1")
-    try:
-        from fpdf import FPDF
-
-        pdf = FPDF()
-        pdf.set_auto_page_break(auto=True, margin=15)
-        pdf.add_page()
-        pdf.set_font("Helvetica", size=12)
-        for line in normalized.splitlines() or [""]:
-            pdf.multi_cell(0, 8, line, new_x="LMARGIN", new_y="NEXT")
-        pdf.output(str(output_path))
-    except ImportError:
-        from reportlab.lib.pagesizes import A4
-        from reportlab.pdfgen import canvas
-
-        c = canvas.Canvas(str(output_path), pagesize=A4)
-        y = 800
-        for line in normalized.splitlines() or [""]:
-            if y < 40:
-                c.showPage()
-                y = 800
-            c.drawString(40, y, line[:110])
-            y -= 14
-        c.save()
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+    pdf.set_font("Helvetica", size=12)
+    for line in normalized.splitlines() or [""]:
+        pdf.multi_cell(0, 8, line, new_x="LMARGIN", new_y="NEXT")
+    pdf.output(str(output_path))
 
 
 def convert_document(text: str, target_format: OutputFormat, output_dir: Path, filename: str | None = None) -> dict:
