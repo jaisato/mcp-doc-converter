@@ -64,6 +64,28 @@ TOOLS = [
 ]
 
 
+def _validated_arguments(arguments: Any) -> dict[str, Any]:
+    """Comprueba la forma de ``arguments`` antes de convertir.
+
+    Sin esto, un ``arguments`` que no es objeto (``[]``, ``"x"``) o un ``text``/
+    ``filename`` que no es cadena reventaban dentro del conversor con TypeError y
+    el cliente recibia un 500 "Internal error" (y una traza en el log) por lo que
+    es un error de la peticion: aqui se responde 422 con el motivo.
+    """
+    if not isinstance(arguments, dict):
+        raise HTTPException(status_code=422, detail="Tool arguments must be a JSON object")
+    for key in ("text", "format"):
+        if key not in arguments:
+            raise HTTPException(status_code=422, detail=f"Missing argument: {key}")
+    for key in ("text", "format", "filename"):
+        value = arguments.get(key)
+        if value is not None and not isinstance(value, str):
+            raise HTTPException(status_code=422, detail=f"Argument '{key}' must be a string")
+    if arguments["text"] is None or arguments["format"] is None:
+        raise HTTPException(status_code=422, detail="Arguments 'text' and 'format' cannot be null")
+    return {"text": arguments["text"], "format": arguments["format"], "filename": arguments.get("filename")}
+
+
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok", "service": "mcp-server"}
@@ -77,19 +99,17 @@ def list_tools_rest() -> dict[str, Any]:
 @app.post("/mcp/tools/call")
 def call_tool_rest(payload: dict[str, Any]) -> dict[str, Any]:
     name = payload.get("name")
-    arguments = payload.get("arguments", {})
     if name != "convert_document":
         raise HTTPException(status_code=404, detail=f"Unknown tool: {name}")
+    arguments = _validated_arguments(payload.get("arguments", {}))
 
     try:
         result = convert_document(
             text=arguments["text"],
             target_format=arguments["format"],
             output_dir=OUTPUT_DIR,
-            filename=arguments.get("filename"),
+            filename=arguments["filename"],
         )
-    except KeyError as exc:
-        raise HTTPException(status_code=422, detail=f"Missing argument: {exc.args[0]}") from exc
     except ValueError as exc:
         # Entrada invalida (formato no soportado, texto demasiado largo...).
         raise HTTPException(status_code=422, detail=str(exc)) from exc

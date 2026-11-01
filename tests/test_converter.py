@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from shared.converter import convert_document, safe_basename
 
 
@@ -147,3 +149,34 @@ def test_rest_call_hides_internal_errors(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(srv, "convert_document", bad_input)
     r = client.post("/mcp/tools/call", json={"name": "convert_document", "arguments": {"text": "a", "format": "html"}})
     assert r.status_code == 422 and "limit" in r.text
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        [],
+        "texto",
+        {"format": "html"},
+        {"text": "a"},
+        {"text": 123, "format": "html"},
+        {"text": None, "format": "html"},
+        {"text": "a", "format": "html", "filename": ["x"]},
+    ],
+)
+def test_rest_call_rejects_malformed_arguments_with_422(tmp_path: Path, monkeypatch, arguments):
+    from fastapi.testclient import TestClient
+
+    import mcp_server.main as srv
+
+    monkeypatch.setattr(srv, "OUTPUT_DIR", tmp_path)
+    client = TestClient(srv.app, raise_server_exceptions=False)
+    r = client.post("/mcp/tools/call", json={"name": "convert_document", "arguments": arguments})
+    assert r.status_code == 422, r.text
+    assert not list(tmp_path.iterdir())
+
+    rpc = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "convert_document", "arguments": arguments}},
+    )
+    assert rpc.status_code == 200
+    assert rpc.json()["error"]["code"] == 422

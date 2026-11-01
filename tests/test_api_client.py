@@ -197,3 +197,14 @@ def test_mcp_server_errors_stay_502(client: TestClient, monkeypatch):
     r = client.post("/api/v1/convert", json={"message": "x", "text": "ok", "format": "markdown"})
     assert r.status_code == 502
     assert r.json()["detail"].startswith("Agent/MCP conversion failed")
+
+
+def test_bad_gateway_does_not_leak_internal_details(client: TestClient, monkeypatch):
+    async def unreachable(self, **kwargs):
+        raise httpx.ConnectError("[Errno 111] Connection refused: http://mcp-server:8001/mcp/tools")
+
+    monkeypatch.setattr(agent_mod.DocumentConversionAgent, "convert", unreachable)
+    r = client.post("/api/v1/convert", json={"message": "x", "text": "ok", "format": "markdown"})
+    assert r.status_code == 502
+    assert r.json() == {"detail": api.BAD_GATEWAY_DETAIL}
+    assert "mcp-server" not in r.text
