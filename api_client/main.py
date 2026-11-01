@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
@@ -11,6 +12,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent.document_agent import DocumentConversionAgent
 from shared.schemas import ConvertRequest, ConvertResponse, OutputFormat
+
+logger = logging.getLogger(__name__)
 
 OUTPUT_DIR = Path(os.getenv("OUTPUT_DIR", "/app/outputs"))
 MAX_UPLOAD_MB = max(1, int(os.getenv("MAX_UPLOAD_MB", "5")))
@@ -100,8 +103,16 @@ def _mcp_error_detail(response: httpx.Response) -> str:
     return detail if isinstance(detail, str) else "The MCP server rejected the request"
 
 
+BAD_GATEWAY_DETAIL = "Agent/MCP conversion failed"
+
+
 def _bad_gateway(exc: Exception) -> HTTPException:
-    return HTTPException(status_code=502, detail=f"Agent/MCP conversion failed: {exc}")
+    # El texto de la excepcion lleva la URL interna del servidor MCP
+    # (http://mcp-server:8001/...), el cuerpo de su respuesta o el repr del
+    # payload: se registra aqui y al cliente solo le llega un mensaje generico,
+    # igual que hace el servidor MCP con sus errores internos.
+    logger.error("Agent/MCP conversion failed: %r", exc)
+    return HTTPException(status_code=502, detail=BAD_GATEWAY_DETAIL)
 
 
 app = FastAPI(
