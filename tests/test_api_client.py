@@ -208,3 +208,16 @@ def test_bad_gateway_does_not_leak_internal_details(client: TestClient, monkeypa
     assert r.status_code == 502
     assert r.json() == {"detail": api.BAD_GATEWAY_DETAIL}
     assert "mcp-server" not in r.text
+
+
+def test_busy_mcp_is_relayed_as_503(client: TestClient, monkeypatch):
+    async def busy_convert(self, **kwargs):
+        request = httpx.Request("POST", "http://mcp-server:8001/mcp/tools/call")
+        response = httpx.Response(503, json={"detail": "All Markdown converters are busy; retry later"}, request=request)
+        raise httpx.HTTPStatusError("busy", request=request, response=response)
+
+    monkeypatch.setattr(agent_mod.DocumentConversionAgent, "convert", busy_convert)
+    r = client.post("/api/v1/convert", json={"message": "x", "text": "ok", "format": "html"})
+    assert r.status_code == 503
+    assert r.json() == {"detail": api.MCP_BUSY_DETAIL}
+    assert "mcp-server" not in r.text

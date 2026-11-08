@@ -104,6 +104,7 @@ def _mcp_error_detail(response: httpx.Response) -> str:
 
 
 BAD_GATEWAY_DETAIL = "Agent/MCP conversion failed"
+MCP_BUSY_DETAIL = "The converter is busy; retry later"
 
 
 def _bad_gateway(exc: Exception) -> HTTPException:
@@ -144,6 +145,10 @@ async def convert(payload: ConvertRequest) -> ConvertResponse:
             filename=payload.filename,
         )
     except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 503:
+            # Los conversores del MCP estan todos ocupados: es temporal y el cliente
+            # puede reintentar, no un fallo del agente (502).
+            raise HTTPException(status_code=503, detail=MCP_BUSY_DETAIL) from exc
         if exc.response.status_code not in MCP_CLIENT_ERROR_CODES:
             raise _bad_gateway(exc) from exc
         raise HTTPException(status_code=exc.response.status_code, detail=_mcp_error_detail(exc.response)) from exc

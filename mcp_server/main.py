@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import functools
 import logging
 import os
 from pathlib import Path
 from typing import Any
 
+import anyio
 from fastapi import FastAPI, HTTPException
 from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, Field
 
-from shared.converter import OutputFormat, convert_document
+from shared.converter import ConverterBusyError, OutputFormat, convert_document
 
 OUTPUT_DIR = Path(os.getenv("OUTPUT_DIR", "/app/outputs"))
 logger = logging.getLogger(__name__)
@@ -21,17 +23,27 @@ mcp = FastMCP("mcp-doc-converter")
     name="convert_document",
     description="Convert plain text or markdown-like text to markdown, HTML, or PDF.",
 )
-def convert_document_mcp(
+async def convert_document_mcp(
     text: str,
     format: OutputFormat = "markdown",
     filename: str | None = None,
 ) -> dict[str, Any]:
-    return convert_document(
-        text=text,
-        target_format=format,
-        output_dir=OUTPUT_DIR,
-        filename=filename,
+    # FastMCP 1.x ejecuta las tools sincronas en el propio bucle de eventos: una
+    # conversion larga (un PDF grande, un Markdown que agota su plazo) dejaba al
+    # servidor sin atender pings ni cancelaciones. Se lleva a un hilo.
+    convert = functools.partial(
+        convert_document, text=text, target_format=format, output_dir=OUTPUT_DIR, filename=filename
     )
+    try:
+        return await anyio.to_thread.run_sync(convert)
+    except (ValueError, ConverterBusyError):
+        # Entrada invalida o conversores ocupados: el mensaje es util al cliente.
+        raise
+    except Exception as exc:
+        # FastMCP devuelve str(exc) al cliente, y un fallo de E/S lleva la ruta de
+        # OUTPUT_DIR: se registra aqui y al cliente le llega un mensaje generico.
+        logger.exception("convert_document (MCP) failed")
+        raise RuntimeError("Internal error while converting the document") from exc
 
 app = FastAPI(
     title="MCP Document Converter Server",
@@ -111,8 +123,11 @@ def call_tool_rest(payload: dict[str, Any]) -> dict[str, Any]:
             filename=arguments["filename"],
         )
     except ValueError as exc:
-        # Entrada invalida (formato no soportado, texto demasiado largo...).
+        # Entrada invalida (formato no soportado, texto demasiado largo, Markdown
+        # que agota MARKDOWN_TIMEOUT_SECONDS...).
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ConverterBusyError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
         # Un fallo interno (E/S, permisos) lleva rutas del servidor en su texto:
         # se registra y al cliente solo le llega un mensaje generico.
