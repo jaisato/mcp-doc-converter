@@ -31,9 +31,11 @@ MARKDOWN_TIMEOUT_SECONDS = max(0.1, float(os.getenv("MARKDOWN_TIMEOUT_SECONDS", 
 MARKDOWN_MAX_WORKERS = max(1, int(os.getenv("MARKDOWN_MAX_WORKERS", str(os.cpu_count() or 2))))
 _MARKDOWN_SLOTS = threading.BoundedSemaphore(MARKDOWN_MAX_WORKERS)
 
-# Lo que ejecuta el subproceso. `-I` (modo aislado) deja fuera PYTHON* y el
-# directorio de trabajo de sys.path; stdin/stdout van en binario para no depender
-# del locale, y surrogatepass conserva cualquier str de Python ida y vuelta.
+# Lo que ejecuta el subproceso. `-P` deja el directorio de trabajo fuera de
+# sys.path (un markdown.py suelto no puede suplantar a la libreria) pero conserva
+# PYTHONPATH y el site de usuario: el hijo ve las mismas dependencias que este
+# proceso, se instalen como se instalen. stdin/stdout van en binario para no
+# depender del locale, y surrogatepass conserva cualquier str de Python ida y vuelta.
 _MARKDOWN_WORKER = (
     "import sys, markdown\n"
     "text = sys.stdin.buffer.read().decode('utf-8', 'surrogatepass')\n"
@@ -62,7 +64,7 @@ def render_markdown(text: str, extensions: Sequence[str], *, timeout: float | No
     try:
         # Programa fijo y sin shell; el texto del usuario solo viaja por stdin.
         completed = subprocess.run(
-            [sys.executable, "-I", "-c", _MARKDOWN_WORKER, *extensions],
+            [sys.executable, "-P", "-c", _MARKDOWN_WORKER, *extensions],
             input=text.encode("utf-8", "surrogatepass"),
             capture_output=True,
             timeout=limit,
