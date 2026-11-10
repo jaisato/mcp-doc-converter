@@ -3,12 +3,15 @@ from __future__ import annotations
 import html
 import os
 import re
+import subprocess
+import sys
+import threading
 import uuid
+from collections.abc import Sequence
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Literal
 
-import markdown as md
 from fpdf import FPDF
 
 OutputFormat = Literal["html", "markdown", "pdf"]
@@ -17,6 +20,67 @@ OutputFormat = Literal["html", "markdown", "pdf"]
 # FastMCP. /convert-file ya limitaba la subida (MAX_UPLOAD_MB), pero /api/v1/convert
 # y las llamadas directas al servidor MCP aceptaban cualquier tamano.
 MAX_TEXT_CHARS = max(1, int(os.getenv("MAX_TEXT_CHARS", str(5 * 1024 * 1024))))
+
+# python-markdown es cuadratico con algunas entradas: por cada "[" sin cerrar
+# recorre el bloque hasta el final buscando su "]". 20 000 "[" (20 KB) tardan
+# ~50 s de CPU y los 5 MB que admite MAX_TEXT_CHARS, horas, con un hilo del
+# servidor (o el bucle de la tool MCP) ocupado todo ese tiempo. Un hilo no se
+# puede matar, asi que la conversion va a un subproceso con plazo.
+MARKDOWN_TIMEOUT_SECONDS = max(0.1, float(os.getenv("MARKDOWN_TIMEOUT_SECONDS", "10")))
+# Subprocesos de conversion a la vez; el resto espera turno (hasta el mismo plazo).
+MARKDOWN_MAX_WORKERS = max(1, int(os.getenv("MARKDOWN_MAX_WORKERS", str(os.cpu_count() or 2))))
+_MARKDOWN_SLOTS = threading.BoundedSemaphore(MARKDOWN_MAX_WORKERS)
+
+# Lo que ejecuta el subproceso. `-P` deja el directorio de trabajo fuera de
+# sys.path (un markdown.py suelto no puede suplantar a la libreria) pero conserva
+# PYTHONPATH y el site de usuario: el hijo ve las mismas dependencias que este
+# proceso, se instalen como se instalen. stdin/stdout van en binario para no
+# depender del locale, y surrogatepass conserva cualquier str de Python ida y vuelta.
+_MARKDOWN_WORKER = (
+    "import sys, markdown\n"
+    "text = sys.stdin.buffer.read().decode('utf-8', 'surrogatepass')\n"
+    "html = markdown.markdown(text, extensions=sys.argv[1:])\n"
+    "sys.stdout.buffer.write(html.encode('utf-8', 'surrogatepass'))\n"
+)
+
+
+class MarkdownTimeoutError(ValueError):
+    """El Markdown no se pudo convertir dentro de MARKDOWN_TIMEOUT_SECONDS.
+
+    Es ValueError porque depende de la entrada: la API y el endpoint JSON-RPC lo
+    responden como 422, igual que un texto demasiado largo.
+    """
+
+
+class ConverterBusyError(RuntimeError):
+    """Todos los subprocesos de conversion estaban ocupados durante el plazo."""
+
+
+def render_markdown(text: str, extensions: Sequence[str], *, timeout: float | None = None) -> str:
+    """``markdown.markdown(text, extensions=...)`` en un subproceso que muere al agotar el plazo."""
+    limit = MARKDOWN_TIMEOUT_SECONDS if timeout is None else timeout
+    if not _MARKDOWN_SLOTS.acquire(timeout=limit):
+        raise ConverterBusyError("All Markdown converters are busy; retry later")
+    try:
+        # Programa fijo y sin shell; el texto del usuario solo viaja por stdin.
+        completed = subprocess.run(
+            [sys.executable, "-P", "-c", _MARKDOWN_WORKER, *extensions],
+            input=text.encode("utf-8", "surrogatepass"),
+            capture_output=True,
+            timeout=limit,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        # subprocess.run ya ha matado y recogido el proceso.
+        raise MarkdownTimeoutError(
+            f"Markdown rendering exceeded the {limit:g} s limit; simplify the document"
+        ) from None
+    finally:
+        _MARKDOWN_SLOTS.release()
+    if completed.returncode != 0:
+        detail = completed.stderr.decode("utf-8", "replace").strip().splitlines()
+        raise RuntimeError(f"Markdown worker failed: {detail[-1] if detail else completed.returncode}")
+    return completed.stdout.decode("utf-8", "surrogatepass")
 
 
 def safe_basename(value: str | None) -> str:
@@ -146,9 +210,7 @@ def sanitize_html_fragment(raw_html: str) -> str:
 
 
 def markdown_to_html(markdown_text: str) -> str:
-    body = sanitize_html_fragment(
-        md.markdown(markdown_text, extensions=["extra", "sane_lists"])
-    )
+    body = sanitize_html_fragment(render_markdown(markdown_text, ["extra", "sane_lists"]))
     return """<!doctype html>
 <html lang="es">
 <head>

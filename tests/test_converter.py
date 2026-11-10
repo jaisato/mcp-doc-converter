@@ -180,3 +180,80 @@ def test_rest_call_rejects_malformed_arguments_with_422(tmp_path: Path, monkeypa
     )
     assert rpc.status_code == 200
     assert rpc.json()["error"]["code"] == 422
+
+
+def test_pathological_markdown_is_cut_off_by_the_timeout(tmp_path: Path, monkeypatch):
+    # python-markdown recorre el bloque hasta el final por cada "[" sin cerrar:
+    # 20 000 de ellos eran ~50 s de CPU en el hilo de la peticion.
+    import time
+
+    import shared.converter as conv
+
+    monkeypatch.setattr(conv, "MARKDOWN_TIMEOUT_SECONDS", 0.5)
+    started = time.monotonic()
+    with pytest.raises(conv.MarkdownTimeoutError, match="limit"):
+        conv.convert_document("[" * 20_000, "html", tmp_path, "slow")
+    assert time.monotonic() - started < 5
+    assert not list(tmp_path.iterdir())
+
+
+def test_render_markdown_matches_python_markdown():
+    import markdown
+
+    from shared.converter import render_markdown
+
+    text = "# Título\n\n- uno\n- *dos* ñ\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"
+    assert render_markdown(text, ["extra", "sane_lists"]) == markdown.markdown(text, extensions=["extra", "sane_lists"])
+
+
+def test_render_markdown_reports_busy_when_no_worker_frees_up(monkeypatch):
+    import threading
+
+    import shared.converter as conv
+
+    slots = threading.BoundedSemaphore(1)
+    slots.acquire()
+    monkeypatch.setattr(conv, "_MARKDOWN_SLOTS", slots)
+    with pytest.raises(conv.ConverterBusyError):
+        conv.render_markdown("# x", [], timeout=0.1)
+
+
+def test_rest_call_maps_markdown_timeout_to_422_and_busy_to_503(tmp_path: Path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import mcp_server.main as srv
+    from shared.converter import ConverterBusyError, MarkdownTimeoutError
+
+    client = TestClient(srv.app)
+    body = {"name": "convert_document", "arguments": {"text": "a", "format": "html"}}
+
+    def too_slow(**_kwargs):
+        raise MarkdownTimeoutError("Markdown rendering exceeded the 10 s limit; simplify the document")
+
+    monkeypatch.setattr(srv, "convert_document", too_slow)
+    r = client.post("/mcp/tools/call", json=body)
+    assert r.status_code == 422 and "limit" in r.text
+
+    def busy(**_kwargs):
+        raise ConverterBusyError("All Markdown converters are busy; retry later")
+
+    monkeypatch.setattr(srv, "convert_document", busy)
+    r = client.post("/mcp/tools/call", json=body)
+    assert r.status_code == 503
+
+
+def test_fastmcp_tool_hides_internal_errors(monkeypatch):
+    import asyncio
+
+    from mcp.server.fastmcp.exceptions import ToolError
+
+    import mcp_server.main as srv
+
+    def boom(**_kwargs):
+        raise PermissionError("[Errno 13] Permission denied: '/app/outputs/secret.md'")
+
+    monkeypatch.setattr(srv, "convert_document", boom)
+    with pytest.raises(ToolError) as excinfo:
+        asyncio.run(srv.mcp.call_tool("convert_document", {"text": "a", "format": "markdown"}))
+    assert "/app/outputs" not in str(excinfo.value)
+    assert "Internal error" in str(excinfo.value)
