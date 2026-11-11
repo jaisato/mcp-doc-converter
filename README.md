@@ -212,6 +212,12 @@ interrumpir. Si se agota el plazo la respuesta es `422`; si los
 `MARKDOWN_MAX_WORKERS` subprocesos (uno por CPU por defecto) siguen ocupados durante ese
 mismo plazo, `503` para reintentar más tarde.
 
+El HTML convertido tampoco puede pasar de `MARKDOWN_MAX_HTML_CHARS` caracteres (por
+defecto, el doble de `MAX_TEXT_CHARS`): Markdown repite entera cada definición allí donde
+se usa (abreviaturas `*[x]: …`, enlaces por referencia `[x]: …`) y unos KB de entrada
+llegaban a ser cientos de MB de salida. Se comprueba antes de construirla y la respuesta
+es `422`, como con un texto demasiado largo.
+
 Descarga:
 
 ```bash
