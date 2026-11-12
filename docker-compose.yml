@@ -12,6 +12,13 @@ services:
       - ./outputs:/app/outputs
     environment:
       - OUTPUT_DIR=/app/outputs
+      # Ajustes de conversion, sin valor: si estan definidos en el entorno o en .env
+      # llegan al contenedor; si no, no llegan y manda el valor por defecto del codigo.
+      - MAX_TEXT_CHARS
+      - MARKDOWN_TIMEOUT_SECONDS
+      - MARKDOWN_MAX_WORKERS
+      - MARKDOWN_MAX_HTML_CHARS
+      - PDF_TIMEOUT_SECONDS
 
   api:
     build: .
@@ -26,5 +33,8 @@ services:
     environment:
       - MCP_SERVER_URL=http://mcp-server:8001
       - OUTPUT_DIR=/app/outputs
+      # Tambien sin valor: el tope de subida y el mismo tope de texto que el servidor MCP.
+      - MAX_UPLOAD_MB
+      - MAX_TEXT_CHARS
     depends_on:
       - mcp-server

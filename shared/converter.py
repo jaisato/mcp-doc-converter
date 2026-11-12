@@ -19,7 +19,7 @@ OutputFormat = Literal["html", "markdown", "pdf"]
 # Tope de tamano del texto, comun a la API REST, al endpoint JSON-RPC y a la tool
 # FastMCP. /convert-file ya limitaba la subida (MAX_UPLOAD_MB), pero /api/v1/convert
 # y las llamadas directas al servidor MCP aceptaban cualquier tamano.
-MAX_TEXT_CHARS = max(1, int(os.getenv("MAX_TEXT_CHARS", str(5 * 1024 * 1024))))
+MAX_TEXT_CHARS = max(1, int(os.getenv("MAX_TEXT_CHARS") or str(5 * 1024 * 1024)))
 
 # python-markdown es cuadratico con algunas entradas: por cada "[" sin cerrar
 # recorre el bloque hasta el final buscando su "]". 20 000 "[" (20 KB) tardan
@@ -38,7 +38,7 @@ _MARKDOWN_SLOTS = threading.BoundedSemaphore(MARKDOWN_MAX_WORKERS)
 # (enlaces por referencia, del propio Markdown), 58 KB de entrada eran 205 MB de HTML
 # y 645 MB de memoria en este proceso. Por defecto, el doble del texto maximo: un
 # documento normal ocupa en HTML poco mas que en Markdown.
-MARKDOWN_MAX_HTML_CHARS = max(1, int(os.getenv("MARKDOWN_MAX_HTML_CHARS", str(2 * MAX_TEXT_CHARS))))
+MARKDOWN_MAX_HTML_CHARS = max(1, int(os.getenv("MARKDOWN_MAX_HTML_CHARS") or str(2 * MAX_TEXT_CHARS)))
 _MARKDOWN_TOO_LARGE = 3  # codigo de salida del subproceso cuando el HTML pasa del tope
 
 # Lo que ejecuta el subproceso. `-P` deja el directorio de trabajo fuera de

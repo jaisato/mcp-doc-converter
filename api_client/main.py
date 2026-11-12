@@ -16,7 +16,7 @@ from shared.schemas import ConvertRequest, ConvertResponse, OutputFormat
 logger = logging.getLogger(__name__)
 
 OUTPUT_DIR = Path(os.getenv("OUTPUT_DIR", "/app/outputs"))
-MAX_UPLOAD_MB = max(1, int(os.getenv("MAX_UPLOAD_MB", "5")))
+MAX_UPLOAD_MB = max(1, int(os.getenv("MAX_UPLOAD_MB") or "5"))
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 UPLOAD_PATH = "/api/v1/convert-file"
 UPLOAD_LIMIT_DETAIL = f"File exceeds {MAX_UPLOAD_MB} MB limit"

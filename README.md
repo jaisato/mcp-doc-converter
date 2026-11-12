@@ -225,6 +225,10 @@ se usa (abreviaturas `*[x]: …`, enlaces por referencia `[x]: …`) y unos KB d
 llegaban a ser cientos de MB de salida. Se comprueba antes de construirla y la respuesta
 es `422`, como con un texto demasiado largo.
 
+Todos estos límites y plazos son variables de entorno, documentadas en `.env.example`. Con
+Docker Compose llegan a los contenedores cuando están definidas en el entorno o en `.env`;
+sin definir (o vacías) valen los valores por defecto.
+
 Descarga:
 
 ```bash
