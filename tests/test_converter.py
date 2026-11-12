@@ -410,3 +410,133 @@ def test_pdf_conversion_shares_worker_slots_and_maps_timeout_to_422(tmp_path: Pa
     )
     assert r_timeout.status_code == 422 and "limit" in r_timeout.json()["detail"]
     assert not list(tmp_path.iterdir())
+
+
+# Entradas que el servicio admite (MAX_TEXT_CHARS son 5 MiB) y que a fpdf2 le cuestan muchos segundos, porque
+# hace una llamada a multi_cell por linea: 5 MiB de lineas de un caracter eran 113 s y un PDF de 40 MiB.
+SLOW_PDFS = {
+    "250 KB de lineas de un caracter": "a\n" * 125_000,
+    "500 KB de lineas vacias": "\n" * 500_000,
+}
+ENTRY_POINTS = ["rest", "json-rpc", "fastmcp"]
+
+
+def _record_processes(monkeypatch) -> list:
+    """Los procesos que lance ``subprocess`` durante el test, para comprobar como acabaron."""
+    import subprocess
+
+    spawned = []
+
+    class Recorded(subprocess.Popen):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            spawned.append(self)
+
+    monkeypatch.setattr(subprocess, "Popen", Recorded)
+    return spawned
+
+
+def _error_via(entry: str, arguments: dict) -> tuple[int | None, str]:
+    """(codigo, mensaje) con que responde convert_document por esa entrada del servidor MCP; (200, "") si convierte."""
+    import asyncio
+
+    from fastapi.testclient import TestClient
+    from mcp.server.fastmcp.exceptions import ToolError
+
+    import mcp_server.main as srv
+
+    if entry == "fastmcp":  # la tool no lleva codigo: su error es el texto
+        try:
+            asyncio.run(srv.mcp.call_tool("convert_document", arguments))
+        except ToolError as exc:
+            return None, str(exc)
+        return 200, ""
+    client = TestClient(srv.app)
+    call = {"name": "convert_document", "arguments": arguments}
+    if entry == "rest":
+        r = client.post("/mcp/tools/call", json=call)
+        return r.status_code, str(r.json().get("detail", ""))
+    error = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": call}).json().get("error")
+    return (error["code"], error["message"]) if error else (200, "")
+
+
+@pytest.mark.parametrize("case", sorted(SLOW_PDFS))
+def test_slow_pdf_generation_is_cut_off_by_the_timeout(tmp_path: Path, monkeypatch, case):
+    # Sin plazo, cada una de estas ocupaba unos 6 s un hilo del servidor, que no se puede matar.
+    import os
+    import signal
+    import time
+
+    import shared.converter as conv
+
+    # raising=False: asi el test tambien corre (y tarda) contra el codigo sin plazo.
+    monkeypatch.setattr(conv, "PDF_TIMEOUT_SECONDS", 0.5, raising=False)
+    spawned = _record_processes(monkeypatch)
+    started = time.monotonic()
+    with pytest.raises(ValueError, match="PDF generation exceeded the 0.5 s limit"):
+        conv.convert_document(SLOW_PDFS[case], "pdf", tmp_path, "slow")
+    assert time.monotonic() - started < 5
+    # El plazo mato al proceso (SIGKILL) y ya esta recogido: no queda ningun hijo vivo ni PDF a medias.
+    assert spawned[-1].returncode == -signal.SIGKILL
+    assert all(process.returncode is not None for process in spawned)
+    with pytest.raises(ProcessLookupError):
+        os.kill(spawned[-1].pid, 0)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("entry", ENTRY_POINTS)
+def test_slow_pdf_answers_422_on_every_entry_point(tmp_path: Path, monkeypatch, entry):
+    # El mismo codigo que el Markdown que agota su plazo, y con el caso real: 250 KB que antes eran 5 s.
+    import mcp_server.main as srv
+    import shared.converter as conv
+
+    monkeypatch.setattr(srv, "OUTPUT_DIR", tmp_path)
+    monkeypatch.setattr(conv, "PDF_TIMEOUT_SECONDS", 0.5, raising=False)
+    code, message = _error_via(entry, {"text": SLOW_PDFS["250 KB de lineas de un caracter"], "format": "pdf"})
+    assert code == (None if entry == "fastmcp" else 422)
+    assert "PDF generation exceeded the 0.5 s limit" in message
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("entry", ENTRY_POINTS)
+def test_pdf_without_a_free_worker_answers_503_on_every_entry_point(tmp_path: Path, monkeypatch, entry):
+    # El PDF espera turno en el mismo cupo que el Markdown y, si no lo hay durante su plazo, responde igual.
+    import threading
+
+    import mcp_server.main as srv
+    import shared.converter as conv
+
+    monkeypatch.setattr(srv, "OUTPUT_DIR", tmp_path)
+    slots = threading.BoundedSemaphore(1)
+    slots.acquire()
+    monkeypatch.setattr(conv, "_MARKDOWN_SLOTS", slots)
+    monkeypatch.setattr(conv, "PDF_TIMEOUT_SECONDS", 0.1, raising=False)
+    code, message = _error_via(entry, {"text": "a", "format": "pdf"})
+    assert code == (None if entry == "fastmcp" else 503)
+    assert "busy" in message
+    assert not list(tmp_path.iterdir())
+
+
+def test_pdf_from_the_worker_is_the_same_as_fpdf_in_process(tmp_path: Path):
+    # Generarlo en otro proceso no cambia el PDF: mismos bytes que fpdf2 en este, salvo la fecha y el ID que sale de ella.
+    import re
+
+    from fpdf import FPDF
+
+    text = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8") + "\nñandú — \U0001f600\tfin\r\n"
+    isolated = Path(convert_document(text, "pdf", tmp_path, "paridad")["path"]).read_bytes()
+
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+    pdf.set_font("Helvetica", size=12)
+    for line in text.encode("latin-1", errors="replace").decode("latin-1").splitlines() or [""]:
+        pdf.multi_cell(0, 8, line, new_x="LMARGIN", new_y="NEXT")
+    local = bytes(pdf.output())
+
+    def stable(data: bytes) -> bytes:
+        data = re.sub(rb"/CreationDate \(D:[^)]*\)", b"/CreationDate (D:X)", data)
+        return re.sub(rb"/ID \[<[0-9A-F]+><[0-9A-F]+>\]", b"/ID [X]", data)
+
+    assert isolated.count(b"/Type /Page\n") > 5
+    assert stable(isolated) == stable(local)

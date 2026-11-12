@@ -213,6 +213,12 @@ interrumpir. Si se agota el plazo la respuesta es `422` (y cualquier PDF a medio
 se borra); si los `MARKDOWN_MAX_WORKERS` subprocesos compartidos (uno por CPU por defecto)
 siguen ocupados durante ese mismo plazo, `503` para reintentar más tarde.
 
+Con el plazo por defecto caben en PDF, con margen, documentos de hasta 1 MiB de texto
+corrido: `fpdf2` tarda unos 6 s por MiB, y bastante más si casi todo son líneas muy
+cortas. Los mayores, que antes tardaban de 10 a 30 s, reciben `422` salvo que se suba
+`PDF_TIMEOUT_SECONDS`. La API espera 30 s al servidor MCP: con un plazo de más de 15 s,
+la espera de turno más la generación pueden pasar de ahí y la respuesta sería `502`.
+
 El HTML convertido tampoco puede pasar de `MARKDOWN_MAX_HTML_CHARS` caracteres (por
 defecto, el doble de `MAX_TEXT_CHARS`): Markdown repite entera cada definición allí donde
 se usa (abreviaturas `*[x]: …`, enlaces por referencia `[x]: …`) y unos KB de entrada
