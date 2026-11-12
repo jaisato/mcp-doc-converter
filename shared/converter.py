@@ -12,7 +12,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Literal
 
-from fpdf import FPDF
+from fpdf import FPDF  # noqa: F401  # reexportado; el render corre en _PDF_WORKER
 
 OutputFormat = Literal["html", "markdown", "pdf"]
 
@@ -26,9 +26,12 @@ MAX_TEXT_CHARS = max(1, int(os.getenv("MAX_TEXT_CHARS", str(5 * 1024 * 1024))))
 # ~50 s de CPU y los 5 MB que admite MAX_TEXT_CHARS, horas, con un hilo del
 # servidor (o el bucle de la tool MCP) ocupado todo ese tiempo. Un hilo no se
 # puede matar, asi que la conversion va a un subproceso con plazo.
-MARKDOWN_TIMEOUT_SECONDS = max(0.1, float(os.getenv("MARKDOWN_TIMEOUT_SECONDS", "10")))
-# Subprocesos de conversion a la vez; el resto espera turno (hasta el mismo plazo).
-MARKDOWN_MAX_WORKERS = max(1, int(os.getenv("MARKDOWN_MAX_WORKERS", str(os.cpu_count() or 2))))
+MARKDOWN_TIMEOUT_SECONDS = max(0.1, float(os.getenv("MARKDOWN_TIMEOUT_SECONDS") or "10"))
+# Plazo de la generacion de PDF en subproceso: con los 5 MiB que admite MAX_TEXT_CHARS,
+# multi_cell de fpdf2 llega a tardar >100 s de CPU en un hilo que no se puede matar.
+PDF_TIMEOUT_SECONDS = max(0.1, float(os.getenv("PDF_TIMEOUT_SECONDS") or "10"))
+# Subprocesos de conversion a la vez (comun a Markdown y PDF); el resto espera turno.
+MARKDOWN_MAX_WORKERS = max(1, int(os.getenv("MARKDOWN_MAX_WORKERS") or str(os.cpu_count() or 2)))
 _MARKDOWN_SLOTS = threading.BoundedSemaphore(MARKDOWN_MAX_WORKERS)
 # Tope del HTML convertido. python-markdown repite entera cada definicion alli donde
 # se usa: con `*[q]: <titulo largo>` (abreviaturas de `extra`) o con `[q]: <url larga>`
@@ -81,6 +84,28 @@ class MarkdownTimeoutError(ValueError):
     Es ValueError porque depende de la entrada: la API y el endpoint JSON-RPC lo
     responden como 422, igual que un texto demasiado largo.
     """
+
+
+class PdfTimeoutError(ValueError):
+    """El PDF no se pudo generar dentro de PDF_TIMEOUT_SECONDS (422 en REST/JSON-RPC)."""
+
+
+_PDF_WORKER = """\
+import sys
+from fpdf import FPDF
+
+# Las fuentes base de fpdf no cubren todo unicode: se sustituyen los glifos
+# no representables en lugar de fallar.
+text = sys.stdin.buffer.read().decode('utf-8', 'surrogatepass')
+normalized = text.encode('latin-1', errors='replace').decode('latin-1')
+pdf = FPDF()
+pdf.set_auto_page_break(auto=True, margin=15)
+pdf.add_page()
+pdf.set_font('Helvetica', size=12)
+for line in normalized.splitlines() or ['']:
+    pdf.multi_cell(0, 8, line, new_x='LMARGIN', new_y='NEXT')
+pdf.output(sys.argv[1])
+"""
 
 
 class ConverterBusyError(RuntimeError):
@@ -274,17 +299,37 @@ def markdown_to_html(markdown_text: str) -> str:
 """ % body  # noqa: UP031  # el CSS lleva llaves literales: con %s no hay que duplicarlas
 
 
-def text_to_pdf(text: str, output_path: Path) -> None:
-    # Las fuentes base de fpdf no cubren todo unicode: se sustituyen los glifos
-    # no representables en lugar de fallar.
-    normalized = text.encode("latin-1", errors="replace").decode("latin-1")
-    pdf = FPDF()
-    pdf.set_auto_page_break(auto=True, margin=15)
-    pdf.add_page()
-    pdf.set_font("Helvetica", size=12)
-    for line in normalized.splitlines() or [""]:
-        pdf.multi_cell(0, 8, line, new_x="LMARGIN", new_y="NEXT")
-    pdf.output(str(output_path))
+def text_to_pdf(text: str, output_path: Path, *, timeout: float | None = None) -> None:
+    """Genera el PDF con ``fpdf2`` en un subproceso que muere al agotar ``PDF_TIMEOUT_SECONDS``.
+
+    Comparte el cupo ``_MARKDOWN_SLOTS`` y borra el fichero si el subproceso muere o
+    falla a medio escribir.
+    """
+    limit = PDF_TIMEOUT_SECONDS if timeout is None else timeout
+    if not _MARKDOWN_SLOTS.acquire(timeout=limit):
+        raise ConverterBusyError("All document converters are busy; retry later")
+    try:
+        try:
+            completed = subprocess.run(
+                [sys.executable, "-P", "-c", _PDF_WORKER, str(output_path)],
+                input=text.encode("utf-8", "surrogatepass"),
+                capture_output=True,
+                timeout=limit,
+                check=False,
+            )
+            if completed.returncode != 0:
+                detail = completed.stderr.decode("utf-8", "replace").strip().splitlines()
+                raise RuntimeError(f"PDF worker failed: {detail[-1] if detail else completed.returncode}")
+        except subprocess.TimeoutExpired:
+            output_path.unlink(missing_ok=True)
+            raise PdfTimeoutError(
+                f"PDF generation exceeded the {limit:g} s limit; simplify or shorten the document"
+            ) from None
+        except BaseException:
+            output_path.unlink(missing_ok=True)
+            raise
+    finally:
+        _MARKDOWN_SLOTS.release()
 
 
 def convert_document(text: str, target_format: OutputFormat, output_dir: Path, filename: str | None = None) -> dict:

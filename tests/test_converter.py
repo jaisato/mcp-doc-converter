@@ -343,3 +343,70 @@ def test_real_documents_render_exactly_as_python_markdown():
     text = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
     assert len(text) > 5_000
     assert render_markdown(text, ["extra", "sane_lists"]) == markdown.markdown(text, extensions=["extra", "sane_lists"])
+
+
+def test_large_pdf_is_cut_off_by_the_timeout_and_cleans_partial_file(tmp_path: Path, monkeypatch):
+    # Con 5 MiB admitidos por MAX_TEXT_CHARS, multi_cell de fpdf2 tardaba >100 s en el hilo
+    # de la peticion. Ahora corre en subproceso con PDF_TIMEOUT_SECONDS y borra salidas a medias.
+    import time
+
+    import shared.converter as conv
+
+    slow_worker = (
+        "import pathlib, sys, time\n"
+        "pathlib.Path(sys.argv[1]).write_bytes(b'%PDF-partial')\n"
+        "time.sleep(10)\n"
+    )
+    monkeypatch.setattr(conv, "_PDF_WORKER", slow_worker)
+    monkeypatch.setattr(conv, "PDF_TIMEOUT_SECONDS", 0.2)
+    started = time.monotonic()
+    with pytest.raises(conv.PdfTimeoutError, match="limit"):
+        conv.convert_document("Hola PDF", "pdf", tmp_path, "slow-pdf")
+    assert time.monotonic() - started < 5
+    assert not list(tmp_path.iterdir())
+
+
+def test_pdf_worker_failure_unlinks_partial_output(tmp_path: Path, monkeypatch):
+    import shared.converter as conv
+
+    failing_worker = (
+        "import pathlib, sys\n"
+        "pathlib.Path(sys.argv[1]).write_bytes(b'%PDF-corrupt')\n"
+        "sys.stderr.write('boom\\n')\n"
+        "sys.exit(2)\n"
+    )
+    monkeypatch.setattr(conv, "_PDF_WORKER", failing_worker)
+    with pytest.raises(RuntimeError, match="PDF worker failed: boom"):
+        conv.convert_document("Hola PDF", "pdf", tmp_path, "broken-pdf")
+    assert not list(tmp_path.iterdir())
+
+
+def test_pdf_conversion_shares_worker_slots_and_maps_timeout_to_422(tmp_path: Path, monkeypatch):
+    import threading
+
+    from fastapi.testclient import TestClient
+
+    import mcp_server.main as srv
+    import shared.converter as conv
+
+    monkeypatch.setattr(srv, "OUTPUT_DIR", tmp_path)
+    slots = threading.BoundedSemaphore(1)
+    slots.acquire()
+    monkeypatch.setattr(conv, "_MARKDOWN_SLOTS", slots)
+    with pytest.raises(conv.ConverterBusyError):
+        conv.text_to_pdf("Hola", tmp_path / "busy.pdf", timeout=0.1)
+    assert not list(tmp_path.iterdir())
+
+    client = TestClient(srv.app)
+    # Con el cupo ocupado y PDF_TIMEOUT_SECONDS bajo, el endpoint responde 503.
+    monkeypatch.setattr(conv, "PDF_TIMEOUT_SECONDS", 0.1)
+    r = client.post("/mcp/tools/call", json={"name": "convert_document", "arguments": {"text": "a", "format": "pdf"}})
+    assert r.status_code == 503
+
+    slots.release()
+    monkeypatch.setattr(conv, "_PDF_WORKER", "import time; time.sleep(10)\n")
+    r_timeout = client.post(
+        "/mcp/tools/call", json={"name": "convert_document", "arguments": {"text": "a", "format": "pdf"}}
+    )
+    assert r_timeout.status_code == 422 and "limit" in r_timeout.json()["detail"]
+    assert not list(tmp_path.iterdir())

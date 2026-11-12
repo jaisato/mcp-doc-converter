@@ -205,12 +205,13 @@ mayor recibe `413` antes de que la API lea el cuerpo. Un fichero vacío recibe `
 el texto (también en `/api/v1/convert`) no puede pasar de `MAX_TEXT_CHARS` caracteres
 (5 MiB por defecto): la API lo valida con `422` sin llegar a llamar al servidor MCP.
 
-La conversión de Markdown a HTML se hace en un subproceso con plazo,
-`MARKDOWN_TIMEOUT_SECONDS` (10 s por defecto): python-markdown es cuadrático con
-algunas entradas (miles de `[` sin cerrar tardan minutos u horas) y un hilo no se puede
-interrumpir. Si se agota el plazo la respuesta es `422`; si los
-`MARKDOWN_MAX_WORKERS` subprocesos (uno por CPU por defecto) siguen ocupados durante ese
-mismo plazo, `503` para reintentar más tarde.
+La conversión de Markdown a HTML y la generación de PDF se ejecutan en subprocesos con
+plazo, `MARKDOWN_TIMEOUT_SECONDS` y `PDF_TIMEOUT_SECONDS` (10 s por defecto cada uno):
+python-markdown es cuadrático con algunas entradas (miles de `[` sin cerrar tardan minutos
+u horas), `fpdf2` supera el minuto de CPU con varios MiB de texto y un hilo no se puede
+interrumpir. Si se agota el plazo la respuesta es `422` (y cualquier PDF a medio escribir
+se borra); si los `MARKDOWN_MAX_WORKERS` subprocesos compartidos (uno por CPU por defecto)
+siguen ocupados durante ese mismo plazo, `503` para reintentar más tarde.
 
 El HTML convertido tampoco puede pasar de `MARKDOWN_MAX_HTML_CHARS` caracteres (por
 defecto, el doble de `MAX_TEXT_CHARS`): Markdown repite entera cada definición allí donde
