@@ -257,3 +257,89 @@ def test_fastmcp_tool_hides_internal_errors(monkeypatch):
         asyncio.run(srv.mcp.call_tool("convert_document", {"text": "a", "format": "markdown"}))
     assert "/app/outputs" not in str(excinfo.value)
     assert "Internal error" in str(excinfo.value)
+
+
+# python-markdown repite entera cada definicion alli donde se usa. Con abreviaturas (extension `extra`) o con
+# enlaces por referencia (Markdown basico, sin extensiones), unos KB de entrada son decenas de MB de HTML.
+AMPLIFIERS = {
+    "abreviaturas": "*[q]: " + "T" * 6_000 + "\n\n" + "q " * 2_000,
+    "enlaces por referencia": "[q]: http://example.com/" + "T" * 6_000 + "\n\n" + "[q], " * 2_000,
+}
+
+
+@pytest.mark.parametrize("vector", sorted(AMPLIFIERS))
+def test_small_markdown_cannot_be_amplified_into_a_huge_html(tmp_path: Path, vector):
+    # 58 KB de abreviaturas eran 205 MB de HTML y 645 MB de memoria en este servicio. El tope va sobre el
+    # tamano de la salida, no sobre una lista de casos, y se aplica antes de construirla.
+    import time
+
+    text = AMPLIFIERS[vector]
+    assert len(text) < 20_000  # produciria 12 MB
+    started = time.monotonic()
+    with pytest.raises(ValueError, match=r"Converted HTML exceeds the \d+-character limit"):
+        convert_document(text, "html", tmp_path, "amplificado")
+    assert time.monotonic() - started < 5
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("text", ["# x", "*[q]: TTTT\n\nq q q", "[q]: http://example.com/TTTT\n\n[q] [q] [q]"])
+def test_html_limit_is_exact(monkeypatch, text):
+    import markdown
+
+    import shared.converter as conv
+
+    extensions = ["extra", "sane_lists"]
+    html = markdown.markdown(text, extensions=extensions)
+    monkeypatch.setattr(conv, "MARKDOWN_MAX_HTML_CHARS", len(html), raising=False)
+    assert conv.render_markdown(text, extensions) == html  # justo el maximo se acepta
+    monkeypatch.setattr(conv, "MARKDOWN_MAX_HTML_CHARS", len(html) - 1, raising=False)
+    with pytest.raises(ValueError, match=f"exceeds the {len(html) - 1}-character limit"):
+        conv.render_markdown(text, extensions)
+
+
+def test_html_limit_also_applies_after_sanitizing(tmp_path: Path, monkeypatch):
+    # El saneador reescribe los atributos y un apostrofo pasa a ocupar 6 caracteres: el HTML que sale de
+    # python-markdown cabia en el tope y el que se iba a guardar, no.
+    import shared.converter as conv
+
+    text = "*[q]: " + "'" * 50 + "\n\nq"
+    rendered = conv.render_markdown(text, ["extra", "sane_lists"])
+    assert len(rendered) < 100 < len(conv.sanitize_html_fragment(rendered))
+    monkeypatch.setattr(conv, "MARKDOWN_MAX_HTML_CHARS", 100, raising=False)
+    with pytest.raises(ValueError, match="exceeds the 100-character limit"):
+        conv.convert_document(text, "html", tmp_path, "apostrofos")
+    assert not list(tmp_path.iterdir())
+
+
+def test_oversized_html_is_422_on_every_entry_point(tmp_path: Path, monkeypatch):
+    import asyncio
+
+    from fastapi.testclient import TestClient
+    from mcp.server.fastmcp.exceptions import ToolError
+
+    import mcp_server.main as srv
+
+    monkeypatch.setattr(srv, "OUTPUT_DIR", tmp_path)
+    client = TestClient(srv.app)
+    arguments = {"text": AMPLIFIERS["abreviaturas"], "format": "html"}
+
+    r = client.post("/mcp/tools/call", json={"name": "convert_document", "arguments": arguments})
+    assert r.status_code == 422 and "character limit" in r.json()["detail"]
+
+    rpc = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "convert_document", "arguments": arguments}})
+    assert rpc.json()["error"]["code"] == 422
+
+    with pytest.raises(ToolError, match="character limit"):
+        asyncio.run(srv.mcp.call_tool("convert_document", arguments))
+    assert not list(tmp_path.iterdir())
+
+
+def test_real_documents_render_exactly_as_python_markdown():
+    # El tope no cambia nada de un documento normal: el README de este repositorio sale identico.
+    import markdown
+
+    from shared.converter import render_markdown
+
+    text = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    assert len(text) > 5_000
+    assert render_markdown(text, ["extra", "sane_lists"]) == markdown.markdown(text, extensions=["extra", "sane_lists"])
