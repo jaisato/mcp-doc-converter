@@ -269,6 +269,20 @@ curl -s -X POST http://localhost:8001/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | jq .
 ```
 
+### Servidor MCP oficial por stdio
+
+`mcp_server/main.py` expone además la misma tool `convert_document` con el SDK oficial
+(`FastMCP`) por stdio, para clientes MCP estándar (MCP Inspector, clientes de escritorio...).
+El cliente lo arranca como subproceso desde la raíz del repositorio, con las dependencias
+instaladas:
+
+```bash
+OUTPUT_DIR=./outputs python -m mcp_server.main
+```
+
+`OUTPUT_DIR` hace falta fuera de Docker: por defecto es `/app/outputs`, que solo existe en
+el contenedor, y sin permisos para crearlo la tool responde con un error interno genérico.
+
 ---
 
 ## Tests
@@ -305,7 +319,7 @@ Este MVP no depende de un LLM para mantener la ejecución reproducible en local.
 
 - El endpoint de subida acepta únicamente texto UTF-8 (`.txt`, `.md`).
 - La generación PDF usa fuentes core de FPDF; caracteres Unicode no soportados se reemplazan de forma segura.
-- El servidor implementa un contrato MCP-style mínimo sobre HTTP/JSON-RPC-like, suficiente para practicar discovery y tool calling. Para integración estricta con clientes MCP oficiales, se puede añadir transporte stdio/SSE/Streamable HTTP encima de la misma capa `shared/converter.py`.
+- El servidor HTTP implementa un contrato MCP-style mínimo (JSON-RPC-like), suficiente para practicar discovery y tool calling; para clientes MCP oficiales está el transporte stdio (ver «Servidor MCP oficial por stdio»). SSE o Streamable HTTP se pueden añadir encima de la misma capa `shared/converter.py`.
 
 ---
 
