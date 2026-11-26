@@ -225,6 +225,51 @@ def test_pathological_markdown_is_cut_off_by_the_timeout(tmp_path: Path, monkeyp
     assert not list(tmp_path.iterdir())
 
 
+def test_markdown_recursion_error_is_an_input_error(tmp_path: Path, monkeypatch):
+    # El parser de bloques de python-markdown es recursivo: si agota la pila, el
+    # subproceso salia con error y la peticion daba 500. Es un fallo de la entrada: 422.
+    import shared.converter as conv
+
+    # Pila corta justo antes de convertir: la lista de 30 niveles la agota igual que una
+    # de cientos con la pila normal, sin tardar lo que tardan esas.
+    llamada = "    html = converter.convert(text)\n"
+    assert llamada in conv._MARKDOWN_WORKER
+    worker = conv._MARKDOWN_WORKER.replace(llamada, "    sys.setrecursionlimit(60)\n" + llamada)
+    monkeypatch.setattr(conv, "_MARKDOWN_WORKER", worker)
+    nested = "\n".join("    " * i + "- x" for i in range(30))
+    with pytest.raises(ValueError, match="nesting is too deep"):
+        conv.convert_document(nested, "html", tmp_path, "anidado")
+    assert not list(tmp_path.iterdir())
+
+    from fastapi.testclient import TestClient
+
+    import mcp_server.main as srv
+
+    monkeypatch.setattr(srv, "OUTPUT_DIR", tmp_path)
+    r = TestClient(srv.app).post(
+        "/mcp/tools/call", json={"name": "convert_document", "arguments": {"text": nested, "format": "html"}}
+    )
+    assert r.status_code == 422
+    assert "nesting is too deep" in r.json()["detail"]
+
+
+def test_deeply_nested_list_never_becomes_a_500(tmp_path: Path, monkeypatch):
+    # 400 niveles de lista: python-markdown 3.11.3 lanza RecursionError (antes, 500).
+    # Una version que acote la recursion de las listas la convierte: las dos valen.
+    from fastapi.testclient import TestClient
+
+    import mcp_server.main as srv
+
+    monkeypatch.setattr(srv, "OUTPUT_DIR", tmp_path)
+    nested = "\n".join("    " * i + "- x" for i in range(400))
+    r = TestClient(srv.app, raise_server_exceptions=False).post(
+        "/mcp/tools/call", json={"name": "convert_document", "arguments": {"text": nested, "format": "html"}}
+    )
+    assert r.status_code in (200, 422), r.text
+    if r.status_code == 422:
+        assert "nesting is too deep" in r.json()["detail"]
+
+
 def test_render_markdown_matches_python_markdown():
     import markdown
 
