@@ -317,8 +317,8 @@ Este MVP no depende de un LLM para mantener la ejecución reproducible en local.
 
 ## Limitaciones del MVP
 
-- El endpoint de subida acepta únicamente texto UTF-8 (`.txt`, `.md`).
-- La generación PDF usa fuentes core de FPDF; caracteres Unicode no soportados se reemplazan de forma segura.
+- El endpoint de subida acepta únicamente texto UTF-8 (`.txt`, `.md`), con o sin BOM.
+- La generación PDF usa fuentes core de FPDF, con el juego WinAnsi (cp1252): caben los acentos, la ñ, el euro, las comillas tipográficas, la raya o los puntos suspensivos; el resto de Unicode (CJK, emoji, flechas...) se reemplaza por `?` de forma segura.
 - El servidor HTTP implementa un contrato MCP-style mínimo (JSON-RPC-like), suficiente para practicar discovery y tool calling; para clientes MCP oficiales está el transporte stdio (ver «Servidor MCP oficial por stdio»). SSE o Streamable HTTP se pueden añadir encima de la misma capa `shared/converter.py`.
 
 ---
