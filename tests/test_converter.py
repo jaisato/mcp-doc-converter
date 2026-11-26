@@ -29,6 +29,34 @@ def test_convert_pdf(tmp_path: Path):
     assert Path(result["path"]).stat().st_size > 0
 
 
+def _pdf_text_bytes(pdf: bytes) -> bytes:
+    """Bytes de los operadores de texto (Tj) de los content streams del PDF."""
+    import re
+    import zlib
+
+    texto = b""
+    for stream in re.findall(rb"stream\r?\n(.*?)\r?\nendstream", pdf, re.DOTALL):
+        try:
+            texto += zlib.decompress(stream)
+        except zlib.error:
+            texto += stream
+    return b"".join(re.findall(rb"\((.*?)\) Tj", texto, re.DOTALL))
+
+
+def test_pdf_keeps_cp1252_characters(tmp_path: Path):
+    # Las fuentes base de fpdf2 usan WinAnsiEncoding (cp1252): el euro, la raya, las
+    # comillas tipograficas y los puntos suspensivos caben. Con latin-1 salian como "?".
+    result = convert_document("Precio: 25 € — “oferta” … ñ", "pdf", tmp_path, "cp1252")
+    pdf = Path(result["path"]).read_bytes()
+    assert b"/WinAnsiEncoding" in pdf
+    texto = _pdf_text_bytes(pdf)
+    assert texto == "Precio: 25 € — “oferta” … ñ".encode("cp1252")
+    assert b"?" not in texto
+    # Lo que ni cp1252 tiene se sigue sustituyendo en vez de fallar.
+    otro = convert_document("Kanji 漢 y flecha →", "pdf", tmp_path, "fuera")
+    assert _pdf_text_bytes(Path(otro["path"]).read_bytes()) == b"Kanji ? y flecha ?"
+
+
 def test_convert_pdf_with_multiple_lines(tmp_path: Path):
     result = convert_document("Primera linea\n\nSegunda linea", "pdf", tmp_path, "multiline")
     assert Path(result["path"]).read_bytes().startswith(b"%PDF-")
@@ -527,10 +555,11 @@ def test_pdf_from_the_worker_is_the_same_as_fpdf_in_process(tmp_path: Path):
     isolated = Path(convert_document(text, "pdf", tmp_path, "paridad")["path"]).read_bytes()
 
     pdf = FPDF()
+    pdf.core_fonts_encoding = "windows-1252"
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
     pdf.set_font("Helvetica", size=12)
-    for line in text.encode("latin-1", errors="replace").decode("latin-1").splitlines() or [""]:
+    for line in text.encode("cp1252", errors="replace").decode("cp1252").splitlines() or [""]:
         pdf.multi_cell(0, 8, line, new_x="LMARGIN", new_y="NEXT")
     local = bytes(pdf.output())
 

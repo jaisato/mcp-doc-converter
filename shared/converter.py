@@ -95,10 +95,13 @@ import sys
 from fpdf import FPDF
 
 # Las fuentes base de fpdf no cubren todo unicode: se sustituyen los glifos
-# no representables en lugar de fallar.
+# no representables en lugar de fallar. Su juego es WinAnsiEncoding (cp1252, que
+# es lo que fpdf2 declara en el PDF), no latin-1: con latin-1, el euro, las
+# comillas tipograficas, la raya o los puntos suspensivos salian como '?'.
 text = sys.stdin.buffer.read().decode('utf-8', 'surrogatepass')
-normalized = text.encode('latin-1', errors='replace').decode('latin-1')
+normalized = text.encode('cp1252', errors='replace').decode('cp1252')
 pdf = FPDF()
+pdf.core_fonts_encoding = 'windows-1252'
 pdf.set_auto_page_break(auto=True, margin=15)
 pdf.add_page()
 pdf.set_font('Helvetica', size=12)
