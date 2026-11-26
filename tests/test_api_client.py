@@ -85,6 +85,21 @@ def test_upload_within_limit_is_converted(client: TestClient, tmp_path: Path):
     assert (tmp_path / body["filename"]).exists()
 
 
+def test_upload_with_utf8_bom_keeps_the_first_heading(client: TestClient, tmp_path: Path):
+    # "UTF-8 con BOM" (Bloc de notas): el BOM llegaba al texto y "# Titulo" dejaba de
+    # ser un encabezado.
+    contenido = "\ufeff# Título\n\nTexto con **negrita**.".encode()
+    r = client.post(
+        api.UPLOAD_PATH,
+        files={"file": ("notas.md", contenido, "text/markdown")},
+        data={"format": "html"},
+    )
+    assert r.status_code == 200, r.text
+    html = (tmp_path / r.json()["filename"]).read_text(encoding="utf-8")
+    assert "<h1>Título</h1>" in html
+    assert "\ufeff" not in html
+
+
 def test_oversized_upload_is_rejected_before_reading_the_body(
     client: TestClient, forbid_conversion, forbid_multipart_parsing
 ):
