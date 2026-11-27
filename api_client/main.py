@@ -179,7 +179,11 @@ async def convert_file(
     if not raw:
         raise HTTPException(status_code=422, detail="Uploaded file is empty")
     try:
-        text = raw.decode("utf-8")
+        # utf-8-sig quita el BOM inicial que dejan el Bloc de notas y otros editores de
+        # Windows ("UTF-8 con BOM"). Con "utf-8" llegaba como U+FEFF al principio del
+        # texto: el "# Titulo" de la primera linea ya no era un encabezado y el HTML
+        # mostraba "<p>\ufeff# Titulo</p>".
+        text = raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise HTTPException(status_code=422, detail="Only UTF-8 plain text/markdown files are supported in this MVP") from exc
 

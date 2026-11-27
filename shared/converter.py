@@ -40,6 +40,11 @@ _MARKDOWN_SLOTS = threading.BoundedSemaphore(MARKDOWN_MAX_WORKERS)
 # documento normal ocupa en HTML poco mas que en Markdown.
 MARKDOWN_MAX_HTML_CHARS = max(1, int(os.getenv("MARKDOWN_MAX_HTML_CHARS") or str(2 * MAX_TEXT_CHARS)))
 _MARKDOWN_TOO_LARGE = 3  # codigo de salida del subproceso cuando el HTML pasa del tope
+# Codigo de salida cuando python-markdown agota la pila de Python. Su parser de bloques
+# es recursivo: una lista anidada unos cientos de niveles (python-markdown 3.11.3 solo
+# acota la recursion de las citas) lanzaba RecursionError en el subproceso, que salia
+# con error, y la peticion acababa en un 500 "Internal error" por algo de la entrada.
+_MARKDOWN_TOO_DEEP = 4
 
 # Lo que ejecuta el subproceso. `-P` deja el directorio de trabajo fuera de
 # sys.path (un markdown.py suelto no puede suplantar a la libreria) pero conserva
@@ -71,7 +76,10 @@ class OutputGuard(Treeprocessor):
 text = sys.stdin.buffer.read().decode('utf-8', 'surrogatepass')
 converter = markdown.Markdown(extensions=sys.argv[2:])
 converter.treeprocessors.register(OutputGuard(converter), 'output_guard', -1)
-html = converter.convert(text)
+try:
+    html = converter.convert(text)
+except RecursionError:
+    sys.exit(4)
 if len(html) > limit:
     sys.exit(3)
 sys.stdout.buffer.write(html.encode('utf-8', 'surrogatepass'))
@@ -95,10 +103,13 @@ import sys
 from fpdf import FPDF
 
 # Las fuentes base de fpdf no cubren todo unicode: se sustituyen los glifos
-# no representables en lugar de fallar.
+# no representables en lugar de fallar. Su juego es WinAnsiEncoding (cp1252, que
+# es lo que fpdf2 declara en el PDF), no latin-1: con latin-1, el euro, las
+# comillas tipograficas, la raya o los puntos suspensivos salian como '?'.
 text = sys.stdin.buffer.read().decode('utf-8', 'surrogatepass')
-normalized = text.encode('latin-1', errors='replace').decode('latin-1')
+normalized = text.encode('cp1252', errors='replace').decode('cp1252')
 pdf = FPDF()
+pdf.core_fonts_encoding = 'windows-1252'
 pdf.set_auto_page_break(auto=True, margin=15)
 pdf.add_page()
 pdf.set_font('Helvetica', size=12)
@@ -120,7 +131,7 @@ def _html_too_large(max_chars: int) -> ValueError:
 def render_markdown(text: str, extensions: Sequence[str], *, timeout: float | None = None) -> str:
     """``markdown.markdown(text, extensions=...)`` en un subproceso que muere al agotar el plazo.
 
-    ValueError si el HTML pasaria de MARKDOWN_MAX_HTML_CHARS.
+    ValueError si el HTML pasaria de MARKDOWN_MAX_HTML_CHARS o si el anidamiento agota la pila.
     """
     limit = MARKDOWN_TIMEOUT_SECONDS if timeout is None else timeout
     max_chars = MARKDOWN_MAX_HTML_CHARS
@@ -144,6 +155,9 @@ def render_markdown(text: str, extensions: Sequence[str], *, timeout: float | No
         _MARKDOWN_SLOTS.release()
     if completed.returncode == _MARKDOWN_TOO_LARGE:
         raise _html_too_large(max_chars)
+    if completed.returncode == _MARKDOWN_TOO_DEEP:
+        # ValueError: depende de la entrada (422 en REST/JSON-RPC, mensaje en la tool MCP).
+        raise ValueError("Markdown nesting is too deep to convert; flatten the lists or quotes")
     if completed.returncode != 0:
         detail = completed.stderr.decode("utf-8", "replace").strip().splitlines()
         raise RuntimeError(f"Markdown worker failed: {detail[-1] if detail else completed.returncode}")

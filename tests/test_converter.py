@@ -29,6 +29,34 @@ def test_convert_pdf(tmp_path: Path):
     assert Path(result["path"]).stat().st_size > 0
 
 
+def _pdf_text_bytes(pdf: bytes) -> bytes:
+    """Bytes de los operadores de texto (Tj) de los content streams del PDF."""
+    import re
+    import zlib
+
+    texto = b""
+    for stream in re.findall(rb"stream\r?\n(.*?)\r?\nendstream", pdf, re.DOTALL):
+        try:
+            texto += zlib.decompress(stream)
+        except zlib.error:
+            texto += stream
+    return b"".join(re.findall(rb"\((.*?)\) Tj", texto, re.DOTALL))
+
+
+def test_pdf_keeps_cp1252_characters(tmp_path: Path):
+    # Las fuentes base de fpdf2 usan WinAnsiEncoding (cp1252): el euro, la raya, las
+    # comillas tipograficas y los puntos suspensivos caben. Con latin-1 salian como "?".
+    result = convert_document("Precio: 25 € — “oferta” … ñ", "pdf", tmp_path, "cp1252")
+    pdf = Path(result["path"]).read_bytes()
+    assert b"/WinAnsiEncoding" in pdf
+    texto = _pdf_text_bytes(pdf)
+    assert texto == "Precio: 25 € — “oferta” … ñ".encode("cp1252")
+    assert b"?" not in texto
+    # Lo que ni cp1252 tiene se sigue sustituyendo en vez de fallar.
+    otro = convert_document("Kanji 漢 y flecha →", "pdf", tmp_path, "fuera")
+    assert _pdf_text_bytes(Path(otro["path"]).read_bytes()) == b"Kanji ? y flecha ?"
+
+
 def test_convert_pdf_with_multiple_lines(tmp_path: Path):
     result = convert_document("Primera linea\n\nSegunda linea", "pdf", tmp_path, "multiline")
     assert Path(result["path"]).read_bytes().startswith(b"%PDF-")
@@ -195,6 +223,51 @@ def test_pathological_markdown_is_cut_off_by_the_timeout(tmp_path: Path, monkeyp
         conv.convert_document("[" * 20_000, "html", tmp_path, "slow")
     assert time.monotonic() - started < 5
     assert not list(tmp_path.iterdir())
+
+
+def test_markdown_recursion_error_is_an_input_error(tmp_path: Path, monkeypatch):
+    # El parser de bloques de python-markdown es recursivo: si agota la pila, el
+    # subproceso salia con error y la peticion daba 500. Es un fallo de la entrada: 422.
+    import shared.converter as conv
+
+    # Pila corta justo antes de convertir: la lista de 30 niveles la agota igual que una
+    # de cientos con la pila normal, sin tardar lo que tardan esas.
+    llamada = "    html = converter.convert(text)\n"
+    assert llamada in conv._MARKDOWN_WORKER
+    worker = conv._MARKDOWN_WORKER.replace(llamada, "    sys.setrecursionlimit(60)\n" + llamada)
+    monkeypatch.setattr(conv, "_MARKDOWN_WORKER", worker)
+    nested = "\n".join("    " * i + "- x" for i in range(30))
+    with pytest.raises(ValueError, match="nesting is too deep"):
+        conv.convert_document(nested, "html", tmp_path, "anidado")
+    assert not list(tmp_path.iterdir())
+
+    from fastapi.testclient import TestClient
+
+    import mcp_server.main as srv
+
+    monkeypatch.setattr(srv, "OUTPUT_DIR", tmp_path)
+    r = TestClient(srv.app).post(
+        "/mcp/tools/call", json={"name": "convert_document", "arguments": {"text": nested, "format": "html"}}
+    )
+    assert r.status_code == 422
+    assert "nesting is too deep" in r.json()["detail"]
+
+
+def test_deeply_nested_list_never_becomes_a_500(tmp_path: Path, monkeypatch):
+    # 400 niveles de lista: python-markdown 3.11.3 lanza RecursionError (antes, 500).
+    # Una version que acote la recursion de las listas la convierte: las dos valen.
+    from fastapi.testclient import TestClient
+
+    import mcp_server.main as srv
+
+    monkeypatch.setattr(srv, "OUTPUT_DIR", tmp_path)
+    nested = "\n".join("    " * i + "- x" for i in range(400))
+    r = TestClient(srv.app, raise_server_exceptions=False).post(
+        "/mcp/tools/call", json={"name": "convert_document", "arguments": {"text": nested, "format": "html"}}
+    )
+    assert r.status_code in (200, 422), r.text
+    if r.status_code == 422:
+        assert "nesting is too deep" in r.json()["detail"]
 
 
 def test_render_markdown_matches_python_markdown():
@@ -527,10 +600,11 @@ def test_pdf_from_the_worker_is_the_same_as_fpdf_in_process(tmp_path: Path):
     isolated = Path(convert_document(text, "pdf", tmp_path, "paridad")["path"]).read_bytes()
 
     pdf = FPDF()
+    pdf.core_fonts_encoding = "windows-1252"
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
     pdf.set_font("Helvetica", size=12)
-    for line in text.encode("latin-1", errors="replace").decode("latin-1").splitlines() or [""]:
+    for line in text.encode("cp1252", errors="replace").decode("cp1252").splitlines() or [""]:
         pdf.multi_cell(0, 8, line, new_x="LMARGIN", new_y="NEXT")
     local = bytes(pdf.output())
 
