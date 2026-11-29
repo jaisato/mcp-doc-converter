@@ -12,6 +12,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent.document_agent import DocumentConversionAgent
 from shared.schemas import ConvertRequest, ConvertResponse, OutputFormat
+from shared.strict_json import StrictJSONRoute
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +122,8 @@ app = FastAPI(
     version="0.1.0",
     description="REST API where users submit text/files; an agent calls an MCP server tool to convert documents.",
 )
+# Antes de declarar las rutas: NaN/Infinity y surrogates sueltos dan 422 (ver shared.strict_json).
+app.router.route_class = StrictJSONRoute
 app.add_middleware(
     UploadSizeLimitMiddleware,
     path=UPLOAD_PATH,

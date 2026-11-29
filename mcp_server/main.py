@@ -12,6 +12,7 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, Field
 
 from shared.converter import ConverterBusyError, OutputFormat, convert_document
+from shared.strict_json import StrictJSONRoute
 
 OUTPUT_DIR = Path(os.getenv("OUTPUT_DIR", "/app/outputs"))
 logger = logging.getLogger(__name__)
@@ -50,6 +51,8 @@ app = FastAPI(
     version="0.1.0",
     description="Minimal MCP-style server exposing document conversion tools over HTTP/JSON-RPC-like endpoints.",
 )
+# Antes de declarar las rutas: NaN/Infinity y surrogates sueltos dan 422 (ver shared.strict_json).
+app.router.route_class = StrictJSONRoute
 
 
 class JsonRpcRequest(BaseModel):
