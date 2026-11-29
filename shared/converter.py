@@ -248,7 +248,11 @@ class _SafeHTMLSanitizer(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         lower = tag.lower()
         if lower in _DROP_CONTENT_TAGS:
-            self._drop_depth += 1
+            # <embed> es vacio: nunca llega su </embed>, y escrito sin "/>" (la forma
+            # normal en HTML) dejaba _drop_depth en 1 y se descartaba todo lo que venia
+            # detras, el resto del documento incluido. Se quita la etiqueta y nada mas.
+            if lower not in _VOID_TAGS:
+                self._drop_depth += 1
             return
         if self._drop_depth > 0 or lower in _DROP_TAGS:
             return

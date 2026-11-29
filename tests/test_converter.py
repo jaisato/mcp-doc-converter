@@ -139,6 +139,20 @@ def test_sanitizer_blocks_data_html_and_svg_vectors():
         assert "<svg" not in out and "<math" not in out
 
 
+def test_sanitizer_drops_embed_without_losing_the_rest_of_the_document(tmp_path: Path):
+    # <embed> es un elemento vacio: sin "/>" contaba como apertura sin cierre y el
+    # saneador descartaba todo lo que venia despues (y dejaba un <p> sin cerrar).
+    from shared.converter import sanitize_html_fragment
+
+    out = sanitize_html_fragment('<p>antes</p><embed src="v.mp4"><p>despues</p><object><embed src=x></object><p>fin</p>')
+    assert out == "<p>antes</p><p>despues</p><p>fin</p>"
+
+    text = 'Texto\n\n<embed src="video.mp4">\n\n## Seccion\n\nResto del documento.'
+    html = Path(convert_document(text, "html", tmp_path, "embed")["path"]).read_text(encoding="utf-8")
+    assert "<embed" not in html
+    assert "<h2>Seccion</h2>" in html and "Resto del documento." in html
+
+
 def test_sanitizer_keeps_raster_data_images():
     from shared.converter import sanitize_html_fragment
 
