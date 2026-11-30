@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -137,6 +138,25 @@ def test_sanitizer_blocks_data_html_and_svg_vectors():
         assert "data:text/html" not in out
         assert "javascript:" not in out
         assert "<svg" not in out and "<math" not in out
+
+
+def test_sanitizer_drops_embed_without_losing_the_rest_of_the_document(tmp_path: Path):
+    # <embed> es un elemento vacio: sin "/>" contaba como apertura sin cierre y el
+    # saneador descartaba todo lo que venia despues (y dejaba un <p> sin cerrar).
+    from shared.converter import sanitize_html_fragment
+
+    out = sanitize_html_fragment('<p>antes</p><embed src="v.mp4"><p>despues</p><object><embed src=x></object><p>fin</p>')
+    assert out == "<p>antes</p><p>despues</p><p>fin</p>"
+
+    # Un </embed> tampoco cierra nada: no puede sacar del descarte lo que queda del
+    # <object> o del <svg> que lo contiene.
+    nested = '<object><embed src=x></embed>dentro</object><svg><embed></embed><a xlink:href="javascript:x">y</a></svg><p>fin</p>'
+    assert sanitize_html_fragment(nested) == "<p>fin</p>"
+
+    text = 'Texto\n\n<embed src="video.mp4">\n\n## Seccion\n\nResto del documento.'
+    html = Path(convert_document(text, "html", tmp_path, "embed")["path"]).read_text(encoding="utf-8")
+    assert "<embed" not in html
+    assert "<h2>Seccion</h2>" in html and "Resto del documento." in html
 
 
 def test_sanitizer_keeps_raster_data_images():
@@ -614,3 +634,50 @@ def test_pdf_from_the_worker_is_the_same_as_fpdf_in_process(tmp_path: Path):
 
     assert isolated.count(b"/Type /Page\n") > 5
     assert stable(isolated) == stable(local)
+
+
+@pytest.mark.parametrize("fmt", ["markdown", "html", "pdf"])
+def test_unpaired_surrogate_is_rejected_before_creating_files(tmp_path: Path, fmt):
+    # write_text fallaba con el fichero ya abierto: quedaba un .md/.html vacio en outputs.
+    with pytest.raises(ValueError, match="unpaired surrogate"):
+        convert_document("hola \ud800 mundo", fmt, tmp_path, "s")
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/mcp/tools/call", '{"name": "convert_document", "arguments": {"text": "a\\ud800", "format": "markdown"}}'),
+        ("/mcp/tools/call", '{"name": "convert_document", "arguments": {"text": NaN, "format": "markdown"}}'),
+        ("/mcp", '{"jsonrpc": "2.0", "id": NaN, "method": "tools/list"}'),
+        # 1e999 no es una constante: json.loads lo convierte en inf sin avisar.
+        ("/mcp", '{"jsonrpc": "2.0", "id": 1e999, "method": "tools/list"}'),
+        # El id se devuelve en la respuesta: con un surrogate suelto, 500 al codificarla.
+        ("/mcp", '{"jsonrpc": "2.0", "id": "\\ud800", "method": "tools/list"}'),
+    ],
+)
+def test_mcp_server_answers_422_to_json_it_cannot_echo(tmp_path: Path, monkeypatch, path, body):
+    from fastapi.testclient import TestClient
+
+    import mcp_server.main as srv
+
+    monkeypatch.setattr(srv, "OUTPUT_DIR", tmp_path)
+    r = TestClient(srv.app, raise_server_exceptions=False).post(
+        path, content=body, headers={"content-type": "application/json"}
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"][0]["type"] == "json_invalid"
+    assert not list(tmp_path.iterdir())
+
+
+def test_strict_json_still_parses_what_json_loads_parses():
+    from shared.strict_json import strict_loads
+
+    body = '{"a": [1, 2.5, -0.0, 1e300, true, null, "\\u00f1\\ud83d\\ude00"], "b": {"c": "d"}}'
+    assert strict_loads(body.encode("utf-16")) == json.loads(body)
+    with pytest.raises(json.JSONDecodeError, match="-Infinity is not valid JSON"):
+        strict_loads(b'{"a": -Infinity}')
+    with pytest.raises(json.JSONDecodeError, match="surrogate"):
+        strict_loads(b'{"\\udfff": 1}')
+    with pytest.raises(json.JSONDecodeError, match="-1e999 is out of range"):
+        strict_loads(b'{"a": [{"b": -1e999}]}')

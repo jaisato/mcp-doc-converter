@@ -236,3 +236,30 @@ def test_busy_mcp_is_relayed_as_503(client: TestClient, monkeypatch):
     assert r.status_code == 503
     assert r.json() == {"detail": api.MCP_BUSY_DETAIL}
     assert "mcp-server" not in r.text
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # `json.loads` acepta NaN y escapes \ud800 sin pareja; el 422 por defecto de
+        # FastAPI repetia ese valor en "input" y no se podia serializar: 500.
+        '{"message": "x", "text": NaN, "format": "markdown"}',
+        '{"message": "x", "text": Infinity, "format": "markdown"}',
+        # Un literal que desborda el float tambien acaba en inf, sin ser una constante.
+        '{"message": "x", "text": 1e999, "format": "markdown"}',
+        '{"message": "x", "text": "hola \\ud800 mundo", "format": "markdown"}',
+        '{"message": "x", "text": "hola", "format": "markdown", "filename": "\\udc80"}',
+    ],
+)
+def test_json_that_cannot_be_answered_is_422_not_500(client: TestClient, forbid_conversion, body: str):
+    r = client.post("/api/v1/convert", content=body, headers={"content-type": "application/json"})
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"][0]["type"] == "json_invalid"
+
+
+def test_paired_surrogate_escape_is_still_valid_text(client: TestClient, tmp_path: Path):
+    # Un par de surrogates bien formado es un caracter normal (U+1F600) y se convierte.
+    body = '{"message": "x", "text": "hola \\ud83d\\ude00", "format": "markdown"}'
+    r = client.post("/api/v1/convert", content=body, headers={"content-type": "application/json"})
+    assert r.status_code == 200, r.text
+    assert (tmp_path / r.json()["filename"]).read_text(encoding="utf-8") == "hola \U0001f600\n"

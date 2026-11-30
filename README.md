@@ -204,6 +204,9 @@ Límites: la subida no puede superar `MAX_UPLOAD_MB` (5 MB por defecto); una pet
 mayor recibe `413` antes de que la API lea el cuerpo. Un fichero vacío recibe `422`, y
 el texto (también en `/api/v1/convert`) no puede pasar de `MAX_TEXT_CHARS` caracteres
 (5 MiB por defecto): la API lo valida con `422` sin llegar a llamar al servidor MCP.
+Un cuerpo JSON con `NaN`/`Infinity` o con un escape `\uD800`–`\uDFFF` sin su pareja
+(texto que no es Unicode válido) también recibe `422` (`json_invalid`), en la API y en el
+servidor MCP-style, sin llegar a crear ningún fichero.
 
 La conversión de Markdown a HTML y la generación de PDF se ejecutan en subprocesos con
 plazo, `MARKDOWN_TIMEOUT_SECONDS` y `PDF_TIMEOUT_SECONDS` (10 s por defecto cada uno):

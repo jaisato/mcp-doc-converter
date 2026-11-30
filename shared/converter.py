@@ -164,6 +164,15 @@ def render_markdown(text: str, extensions: Sequence[str], *, timeout: float | No
     return completed.stdout.decode("utf-8", "surrogatepass")
 
 
+_SURROGATE_RE = re.compile("[\ud800-\udfff]")
+
+
+def contains_surrogate(text: str) -> bool:
+    """True si ``text`` lleva un surrogate suelto (p. ej. de un escape JSON ``\\ud800``
+    sin pareja): no es Unicode valido y no se puede codificar en UTF-8."""
+    return _SURROGATE_RE.search(text) is not None
+
+
 def safe_basename(value: str | None) -> str:
     if not value:
         return f"document-{uuid.uuid4().hex[:10]}"
@@ -248,7 +257,11 @@ class _SafeHTMLSanitizer(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         lower = tag.lower()
         if lower in _DROP_CONTENT_TAGS:
-            self._drop_depth += 1
+            # <embed> es vacio: nunca llega su </embed>, y escrito sin "/>" (la forma
+            # normal en HTML) dejaba _drop_depth en 1 y se descartaba todo lo que venia
+            # detras, el resto del documento incluido. Se quita la etiqueta y nada mas.
+            if lower not in _VOID_TAGS:
+                self._drop_depth += 1
             return
         if self._drop_depth > 0 or lower in _DROP_TAGS:
             return
@@ -257,7 +270,9 @@ class _SafeHTMLSanitizer(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         lower = tag.lower()
         if lower in _DROP_CONTENT_TAGS:
-            if self._drop_depth > 0:
+            # </embed> no cierra nada (su apertura no cuenta): si restara, sacaba del
+            # descarte lo que queda del <object> o del <svg> que lo contiene.
+            if self._drop_depth > 0 and lower not in _VOID_TAGS:
                 self._drop_depth -= 1
             return
         if self._drop_depth > 0 or lower in _DROP_TAGS or lower in _VOID_TAGS:
@@ -349,6 +364,10 @@ def text_to_pdf(text: str, output_path: Path, *, timeout: float | None = None) -
 def convert_document(text: str, target_format: OutputFormat, output_dir: Path, filename: str | None = None) -> dict:
     if len(text) > MAX_TEXT_CHARS:
         raise ValueError(f"Text exceeds the {MAX_TEXT_CHARS}-character limit")
+    if contains_surrogate(text):
+        # Un surrogate suelto no se puede escribir en UTF-8: write_text fallaba con el
+        # fichero ya abierto y quedaba un .md/.html vacio en OUTPUT_DIR. Se rechaza antes.
+        raise ValueError("Text contains an unpaired surrogate and is not valid Unicode")
     output_dir.mkdir(parents=True, exist_ok=True)
     base = output_basename(filename)
 
