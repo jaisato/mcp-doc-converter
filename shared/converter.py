@@ -270,7 +270,9 @@ class _SafeHTMLSanitizer(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         lower = tag.lower()
         if lower in _DROP_CONTENT_TAGS:
-            if self._drop_depth > 0:
+            # </embed> no cierra nada (su apertura no cuenta): si restara, sacaba del
+            # descarte lo que queda del <object> o del <svg> que lo contiene.
+            if self._drop_depth > 0 and lower not in _VOID_TAGS:
                 self._drop_depth -= 1
             return
         if self._drop_depth > 0 or lower in _DROP_TAGS or lower in _VOID_TAGS:
