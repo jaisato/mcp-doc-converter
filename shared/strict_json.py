@@ -12,6 +12,7 @@ inválido (422 ``json_invalid``), igual que un JSON mal formado.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Callable, Coroutine
 from typing import Any
 
@@ -27,7 +28,15 @@ def strict_loads(body: bytes) -> Any:
     def reject_constant(name: str) -> Any:
         raise json.JSONDecodeError(f"{name} is not valid JSON", doc, 0)
 
-    value = json.loads(doc, parse_constant=reject_constant)
+    def finite_float(literal: str) -> float:
+        # "1e999" no es una constante: desborda el float y json.loads lo convierte en
+        # inf sin pasar por parse_constant.
+        number = float(literal)
+        if not math.isfinite(number):
+            raise json.JSONDecodeError(f"{literal} is out of range", doc, 0)
+        return number
+
+    value = json.loads(doc, parse_constant=reject_constant, parse_float=finite_float)
     pending = [value]
     while pending:
         item = pending.pop()

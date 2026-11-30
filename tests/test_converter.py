@@ -650,6 +650,8 @@ def test_unpaired_surrogate_is_rejected_before_creating_files(tmp_path: Path, fm
         ("/mcp/tools/call", '{"name": "convert_document", "arguments": {"text": "a\\ud800", "format": "markdown"}}'),
         ("/mcp/tools/call", '{"name": "convert_document", "arguments": {"text": NaN, "format": "markdown"}}'),
         ("/mcp", '{"jsonrpc": "2.0", "id": NaN, "method": "tools/list"}'),
+        # 1e999 no es una constante: json.loads lo convierte en inf sin avisar.
+        ("/mcp", '{"jsonrpc": "2.0", "id": 1e999, "method": "tools/list"}'),
         # El id se devuelve en la respuesta: con un surrogate suelto, 500 al codificarla.
         ("/mcp", '{"jsonrpc": "2.0", "id": "\\ud800", "method": "tools/list"}'),
     ],
@@ -677,3 +679,5 @@ def test_strict_json_still_parses_what_json_loads_parses():
         strict_loads(b'{"a": -Infinity}')
     with pytest.raises(json.JSONDecodeError, match="surrogate"):
         strict_loads(b'{"\\udfff": 1}')
+    with pytest.raises(json.JSONDecodeError, match="-1e999 is out of range"):
+        strict_loads(b'{"a": [{"b": -1e999}]}')

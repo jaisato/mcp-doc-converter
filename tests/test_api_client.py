@@ -245,6 +245,8 @@ def test_busy_mcp_is_relayed_as_503(client: TestClient, monkeypatch):
         # FastAPI repetia ese valor en "input" y no se podia serializar: 500.
         '{"message": "x", "text": NaN, "format": "markdown"}',
         '{"message": "x", "text": Infinity, "format": "markdown"}',
+        # Un literal que desborda el float tambien acaba en inf, sin ser una constante.
+        '{"message": "x", "text": 1e999, "format": "markdown"}',
         '{"message": "x", "text": "hola \\ud800 mundo", "format": "markdown"}',
         '{"message": "x", "text": "hola", "format": "markdown", "filename": "\\udc80"}',
     ],
