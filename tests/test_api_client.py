@@ -193,6 +193,78 @@ def test_json_text_over_limit_is_rejected_by_the_api(client: TestClient, forbid_
     assert errors[0]["type"] == "string_too_long" and errors[0]["loc"] == ["body", "text"]
 
 
+JSON_ROUTES = [(api.app, "/api/v1/convert"), (srv.app, "/mcp/tools/call"), (srv.app, "/mcp")]
+
+
+def post_json_stream(app, path: str, chunks: list[bytes], *, declared: int | None = None) -> tuple[int, int]:
+    """POST directo a la app ASGI: (status, bytes del cuerpo que la app llego a leer).
+
+    Con ``declared`` se envia Content-Length; sin el, el cuerpo va por trozos (chunked).
+    """
+    pending = list(chunks)
+    delivered = 0
+    sent: list[dict] = []
+
+    async def receive() -> dict:
+        nonlocal delivered
+        if pending:
+            chunk = pending.pop(0)
+            delivered += len(chunk)
+            return {"type": "http.request", "body": chunk, "more_body": bool(pending)}
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict) -> None:
+        sent.append(message)
+
+    framing = (b"content-length", str(declared).encode()) if declared is not None else (b"transfer-encoding", b"chunked")
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "root_path": "",
+        "query_string": b"",
+        "headers": [(b"host", b"testserver"), (b"content-type", b"application/json"), framing],
+        "client": ("testclient", 50000),
+        "server": ("testserver", 80),
+    }
+    asyncio.run(app(scope, receive, send))
+    return next(m["status"] for m in sent if m["type"] == "http.response.start"), delivered
+
+
+@pytest.mark.parametrize(("app", "path"), JSON_ROUTES, ids=[path for _, path in JSON_ROUTES])
+def test_oversized_json_body_is_rejected_before_reading_it(app, path, forbid_conversion, monkeypatch):
+    # FastAPI no acota el cuerpo y MAX_TEXT_CHARS solo se mira con el JSON ya parseado: un cuerpo de 200 MiB se
+    # leia entero en cada uno de estos endpoints (400 MB mas de memoria por peticion). Con Content-Length por
+    # encima del tope se responde 413 sin leer nada.
+    monkeypatch.setattr(conv, "convert_document", lambda **kwargs: pytest.fail("reached the converter"))
+    monkeypatch.setattr(srv, "convert_document", lambda **kwargs: pytest.fail("reached the converter"))
+    status, delivered = post_json_stream(app, path, [b'{"text": "aaaa"}'], declared=conv.MAX_JSON_BODY_BYTES + 1)
+    assert status == 413
+    assert delivered == 0
+
+
+@pytest.mark.parametrize(("app", "path"), JSON_ROUTES, ids=[path for _, path in JSON_ROUTES])
+def test_oversized_chunked_json_body_is_cut_while_streaming(app, path, forbid_conversion):
+    chunk = b"a" * (1024 * 1024)
+    count = conv.MAX_JSON_BODY_BYTES // len(chunk) + 8
+    status, delivered = post_json_stream(app, path, [b'{"text": "', *([chunk] * count)])
+    assert status == 413
+    # Se corta en cuanto se pasa del tope, no al final del cuerpo.
+    assert delivered <= conv.MAX_JSON_BODY_BYTES + len(chunk)
+
+
+def test_json_body_limit_fits_the_longest_text_in_the_worst_escaping():
+    # El tope no puede rechazar una peticion valida: cada caracter de `text` ocupa como mucho 12 bytes en el
+    # JSON (un emoji escapado como par suplente) y el resto de campos cabe en el margen.
+    sample = {"message": "Convierte este texto a PDF" * 20, "text": "😀" * 1000, "format": "pdf", "filename": "x" * 200}
+    assert len(json.dumps(sample)) <= 12 * 1000 + (conv.MAX_JSON_BODY_BYTES - 12 * conv.MAX_TEXT_CHARS)
+    assert conv.MAX_JSON_BODY_BYTES >= 12 * conv.MAX_TEXT_CHARS
+
+
 def test_mcp_validation_error_is_relayed_as_422(client: TestClient, monkeypatch):
     # El tope del MCP (otro proceso en produccion) puede ser mas bajo que el de la
     # API: su 422 debe llegar como 422, no como 502 "Agent/MCP conversion failed".

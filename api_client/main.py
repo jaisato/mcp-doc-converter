@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent.document_agent import DocumentConversionAgent
+from shared.converter import MAX_JSON_BODY_BYTES
 from shared.schemas import ConvertRequest, ConvertResponse, OutputFormat
 from shared.strict_json import StrictJSONRoute
 
@@ -137,7 +138,7 @@ def health() -> dict[str, str]:
     return {"status": "ok", "service": "agent-api"}
 
 
-@app.post("/api/v1/convert", response_model=ConvertResponse)
+@app.post("/api/v1/convert", response_model=ConvertResponse, max_body_size=MAX_JSON_BODY_BYTES)
 async def convert(payload: ConvertRequest) -> ConvertResponse:
     agent = DocumentConversionAgent()
     try:

@@ -20,6 +20,12 @@ OutputFormat = Literal["html", "markdown", "pdf"]
 # FastMCP. /convert-file ya limitaba la subida (MAX_UPLOAD_MB), pero /api/v1/convert
 # y las llamadas directas al servidor MCP aceptaban cualquier tamano.
 MAX_TEXT_CHARS = max(1, int(os.getenv("MAX_TEXT_CHARS") or str(5 * 1024 * 1024)))
+# Tope del cuerpo de las peticiones JSON (/api/v1/convert y los endpoints del servidor MCP). MAX_TEXT_CHARS
+# solo se comprueba con el JSON ya leido y parseado, y FastAPI no acota el cuerpo: 200 MiB eran 400 MB mas de
+# memoria por peticion, y unos GB tumbaban el proceso. Cabe el texto mas largo admitido escrito en el peor caso
+# (cada caracter como "😀", 12 bytes, que es como json.dumps escapa un emoji) y un margen para el
+# resto de campos.
+MAX_JSON_BODY_BYTES = 12 * MAX_TEXT_CHARS + 64 * 1024
 
 # python-markdown es cuadratico con algunas entradas: por cada "[" sin cerrar
 # recorre el bloque hasta el final buscando su "]". 20 000 "[" (20 KB) tardan

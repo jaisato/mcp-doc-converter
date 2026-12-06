@@ -204,6 +204,9 @@ Límites: la subida no puede superar `MAX_UPLOAD_MB` (5 MB por defecto); una pet
 mayor recibe `413` antes de que la API lea el cuerpo. Un fichero vacío recibe `422`, y
 el texto (también en `/api/v1/convert`) no puede pasar de `MAX_TEXT_CHARS` caracteres
 (5 MiB por defecto): la API lo valida con `422` sin llegar a llamar al servidor MCP.
+El cuerpo JSON de `/api/v1/convert` y de los endpoints del servidor MCP-style tiene además
+un tope de 12 bytes por carácter de `MAX_TEXT_CHARS` más 64 KiB (lo que ocupa el texto más
+largo admitido con todos sus caracteres escapados): por encima, `413` sin leerlo entero.
 Un cuerpo JSON con `NaN`/`Infinity` o con un escape `\uD800`–`\uDFFF` sin su pareja
 (texto que no es Unicode válido) también recibe `422` (`json_invalid`), en la API y en el
 servidor MCP-style, sin llegar a crear ningún fichero.
