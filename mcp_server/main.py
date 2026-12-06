@@ -11,7 +11,12 @@ from fastapi import FastAPI, HTTPException
 from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, Field
 
-from shared.converter import ConverterBusyError, OutputFormat, convert_document
+from shared.converter import (
+    MAX_JSON_BODY_BYTES,
+    ConverterBusyError,
+    OutputFormat,
+    convert_document,
+)
 from shared.strict_json import StrictJSONRoute
 
 OUTPUT_DIR = Path(os.getenv("OUTPUT_DIR", "/app/outputs"))
@@ -111,7 +116,7 @@ def list_tools_rest() -> dict[str, Any]:
     return {"tools": TOOLS}
 
 
-@app.post("/mcp/tools/call")
+@app.post("/mcp/tools/call", max_body_size=MAX_JSON_BODY_BYTES)
 def call_tool_rest(payload: dict[str, Any]) -> dict[str, Any]:
     name = payload.get("name")
     if name != "convert_document":
@@ -148,7 +153,7 @@ def call_tool_rest(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-@app.post("/mcp")
+@app.post("/mcp", max_body_size=MAX_JSON_BODY_BYTES)
 def mcp_jsonrpc(request: JsonRpcRequest) -> dict[str, Any]:
     """Small JSON-RPC-like endpoint compatible with MCP concepts for this MVP.
 
