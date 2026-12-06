@@ -355,3 +355,7 @@ make clean    # limpiar outputs locales
 El conversor restablece el margen izquierdo después de cada línea o párrafo,
 de modo que admite saltos de línea y documentos de varias páginas sin agotar
 el ancho disponible. Se comprueba con `python -m pytest tests/test_converter.py`.
+
+## Licencia
+
+[MIT](LICENSE).
